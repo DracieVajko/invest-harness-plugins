@@ -1,0 +1,31 @@
+[package]
+name = "invest-mcp"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+
+[lib]
+name = "invest_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "invest-mcp"
+path = "src/main.rs"
+
+[[bin]]
+name = "invest-mcp-http"
+path = "src/http_main.rs"
+
+[dependencies]
+invest-core = { path = "../invest-core" }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "io-std", "time", "sync"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+rust_decimal = { version = "1.36", features = ["serde"] }
+axum = "0.8"
+dirs = { workspace = true }

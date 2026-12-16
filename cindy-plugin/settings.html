@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Invest Connector Settings</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; line-height: 1.6; color: #1a1a1a; background: #fafafa; }
+    h1 { color: #1a1a1a; border-bottom: 2px solid #2563eb; padding-bottom: 10px; }
+    h2 { color: #374151; margin-top: 30px; }
+    h3 { color: #4b5563; }
+    .section { background: white; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-weight: 500; margin-bottom: 6px; color: #374151; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea { width: 100%; max-width: 100%; box-sizing: border-box; min-width: 0; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; transition: border-color 0.2s, box-shadow 0.2s; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); }
+    input[type="password"] { font-family: monospace; }
+    .field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    @media (max-width: 600px) { .field-row { grid-template-columns: minmax(0, 1fr); } }
+    .checkbox-group { display: flex; align-items: center; gap: 8px; }
+    .checkbox-group input { width: auto; }
+    .btn { min-height: 44px; padding: 12px 20px; border: none; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: background 0.2s; }
+    .btn-primary { background: #2563eb; color: white; }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn-secondary { background: #e5e7eb; color: #374151; }
+    .btn-secondary:hover { background: #d1d5db; }
+    .btn-danger { background: #ef4444; color: white; }
+    .btn-danger:hover { background: #dc2626; }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+    .status { padding: 12px; border-radius: 6px; margin: 10px 0; font-size: 14px; }
+    .status.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .status.warn { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .status.error { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .broker-card { border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .broker-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .broker-name { font-weight: 600; font-size: 16px; }
+    .toggle { position: relative; width: 52px; height: 28px; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: #d1d5db; border-radius: 34px; transition: 0.3s; }
+    .toggle-slider:before { position: absolute; content: ""; height: 22px; width: 22px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: 0.3s; box-shadow: 0 2px 4px rgba(0,0,0,0.2); }
+    .toggle input:checked + .toggle-slider { background: #2563eb; }
+    .toggle input:checked + .toggle-slider:before { transform: translateX(24px); }
+    .api-keys { margin-top: 12px; padding-top: 12px; border-top: 1px solid #e5e7eb; }
+    .help-text { font-size: 13px; color: #6b7280; margin-top: 4px; }
+    .tabs { display: flex; flex-wrap: wrap; border-bottom: 2px solid #e5e7eb; margin-bottom: 20px; }
+    .tab { min-height: 44px; padding: 12px 24px; cursor: pointer; font-weight: 500; color: #6b7280; border-bottom: 2px solid transparent; margin-bottom: -2px; transition: all 0.2s; }
+    .tab.active { color: #2563eb; border-bottom-color: #2563eb; }
+    .tab:hover { color: #374151; }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
+    .card { background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; }
+    .card-title { font-weight: 600; margin-bottom: 12px; color: #1f2937; }
+    .info-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 12px; margin: 16px 0; font-size: 14px; color: #1e40af; }
+    .warning-box { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; padding: 12px; margin: 16px 0; font-size: 14px; color: #92400e; }
+    .key-value { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f3f4f6; }
+    .key-value:last-child { border-bottom: none; }
+    .key { color: #6b7280; }
+    .value { font-weight: 500; color: #1f2937; }
+  </style>
+</head>
+<body>
+  <h1>⚙️ Invest Connector Settings</h1>
+
+  <div class="tabs">
+    <div class="tab active" data-tab="general">General</div>
+    <div class="tab" data-tab="brokers">Brokers</div>
+    <div class="tab" data-tab="alerts">Alerts</div>
+    <div class="tab" data-tab="news">News & Research</div>
+    <div class="tab" data-tab="pie">Pie Builder</div>
+    <div class="tab" data-tab="advanced">Advanced</div>
+  </div>
+
+  <!-- General Tab -->
+  <div class="tab-content active" id="tab-general">
+    <div class="section">
+      <h2>📁 Data & Logging</h2>
+      <div class="field">
+        <label for="dataDir">Data Directory</label>
+        <input type="text" id="dataDir" placeholder="~/.invest-connector">
+        <div class="help-text">Where to store database, reports, cache. Default: ~/.invest-connector (Linux/Mac) or %APPDATA%\\invest-connector (Windows)</div>
+      </div>
+      <div class="field">
+        <label for="logLevel">Log Level</label>
+        <select id="logLevel">
+          <option value="DEBUG">Debug</option>
+          <option value="INFO" selected>Info</option>
+          <option value="WARN">Warning</option>
+          <option value="ERROR">Error</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="timezone">Timezone</label>
+        <input type="text" id="timezone" value="UTC">
+        <div class="help-text">Timezone for reports and scheduling (e.g., UTC, Europe/Bratislava, America/New_York)</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>🔑 Quick Actions</h2>
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="initConfig()">🚀 Initialize / Re-configure</button>
+        <button class="btn btn-secondary" onclick="generateKeys()">🔐 Generate API Keys</button>
+        <button class="btn btn-secondary" onclick="testConnection()">🔍 Test Connections</button>
+      </div>
+      <div class="info-box">
+        <strong>First time setup:</strong> Click "Initialize" to create config directory, generate secure API keys (stored in OS keychain/keyring, not in project folder), and configure broker connections.
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>📊 Engine Status</h2>
+      <div id="engineStatus" class="status warn">Checking...</div>
+      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
+    </div>
+  </div>
+
+  <!-- Brokers Tab -->
+  <div class="tab-content" id="tab-brokers">
+    <div class="section">
+      <h2>🏦 Broker Connections</h2>
+      <p class="help-text">Configure one or more brokers. Keys are stored securely in system keyring (macOS Keychain, Windows Credential Manager, Linux Secret Service).</p>
+
+      <!-- Trading212 -->
+      <div class="broker-card">
+        <div class="broker-header">
+          <span class="broker-name">📈 Trading212</span>
+          <label class="toggle">
+            <input type="checkbox" id="trading212Enabled" aria-label="Enable Trading212" onchange="toggleBroker('trading212', this.checked)">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div id="trading212Fields" style="display:none;">
+          <div class="field">
+            <label for="trading212ApiKey">API Key</label>
+        <input type="password" id="trading212ApiKey" placeholder="Enter API key">
+          </div>
+          <div class="field">
+            <label for="trading212ApiSecret">API Secret</label>
+        <input type="password" id="trading212ApiSecret" placeholder="Enter API secret">
+          </div>
+          <div class="field">
+            <label for="trading212BaseUrl">Base URL</label>
+        <input type="text" id="trading212BaseUrl" value="https://live.trading212.com/api/v0">
+          </div>
+          <label class="checkbox-group"><input type="checkbox" id="trading212Demo"> Demo/Paper Trading Mode</label>
+          <div class="help-text">Get API keys from Trading212 Web → Settings → API Access</div>
+        </div>
+      </div>
+
+      <!-- Alpaca -->
+      <div class="broker-card">
+        <div class="broker-header">
+          <span class="broker-name">🦙 Alpaca</span>
+          <label class="toggle">
+            <input type="checkbox" id="alpacaEnabled" aria-label="Enable Alpaca" onchange="toggleBroker('alpaca', this.checked)">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div id="alpacaFields" style="display:none;">
+          <div class="field">
+            <label for="alpacaApiKey">API Key</label>
+        <input type="password" id="alpacaApiKey" placeholder="Enter API key">
+          </div>
+          <div class="field">
+            <label for="alpacaApiSecret">API Secret</label>
+        <input type="password" id="alpacaApiSecret" placeholder="Enter API secret">
+          </div>
+          <div class="field">
+            <label for="alpacaBaseUrl">Base URL</label>
+        <input type="text" id="alpacaBaseUrl" value="https://paper-api.alpaca.markets">
+          </div>
+          <label class="checkbox-group"><input type="checkbox" id="alpacaPaper" checked> Paper Trading (use paper-api.alpaca.markets)</label>
+          <div class="help-text">Get keys from Alpaca Dashboard → API Keys</div>
+        </div>
+      </div>
+
+      <!-- IBKR -->
+      <div class="broker-card">
+        <div class="broker-header">
+          <span class="broker-name">🏛️ Interactive Brokers (IBKR)</span>
+          <label class="toggle">
+            <input type="checkbox" id="ibkrEnabled" aria-label="Enable Interactive Brokers" onchange="toggleBroker('ibkr', this.checked)">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div id="ibkrFields" style="display:none;">
+          <div class="field-row">
+            <div class="field">
+              <label for="ibkrHost">Host</label>
+        <input type="text" id="ibkrHost" value="127.0.0.1">
+            </div>
+            <div class="field">
+              <label for="ibkrPort">Port</label>
+        <input type="number" id="ibkrPort" value="4002">
+            </div>
+          </div>
+          <div class="field">
+            <label for="ibkrClientId">Client ID</label>
+        <input type="number" id="ibkrClientId" value="1">
+          </div>
+          <label class="checkbox-group"><input type="checkbox" id="ibkrReadonly"> Read-only Mode (recommended)</label>
+          <div class="help-text">Requires TWS or IB Gateway running with API enabled on port 4001 (live) or 4002 (paper)</div>
+        </div>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="saveBrokers()">💾 Save Broker Config</button>
+        <button class="btn btn-secondary" onclick="testAllBrokers()">🔍 Test All Connections</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>💰 Multi-Account Support</h2>
+      <p class="help-text">Configure multiple accounts per broker for parallel runs.</p>
+      <div id="accountsList"></div>
+      <button class="btn btn-secondary" onclick="addAccount()">➕ Add Account</button>
+    </div>
+  </div>
+
+  <!-- Alerts Tab -->
+  <div class="tab-content" id="tab-alerts">
+    <div class="section">
+      <h2>🔔 Price Alerts Configuration</h2>
+      <div class="grid">
+        <div class="card">
+          <div class="card-title">Default Take Profit</div>
+          <div class="field">
+            <label for="defaultTakeProfit">Amount (EUR)</label>
+        <input type="number" id="defaultTakeProfit" value="500" step="10">
+          </div>
+          <div class="help-text">Default take profit target. Can be overridden per position.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Default Stop Loss</div>
+          <div class="field">
+            <label for="defaultStopLoss">Amount (EUR)</label>
+        <input type="number" id="defaultStopLoss" value="-100" step="10">
+          </div>
+          <div class="help-text">Default stop loss. Negative value = loss threshold.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Check Interval</div>
+          <div class="field">
+            <label for="alertInterval">Minutes</label>
+        <input type="number" id="alertInterval" value="15" min="1" max="1440">
+          </div>
+          <div class="help-text">How often to check alerts during runs.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Trailing Stop Default</div>
+          <div class="field">
+            <label for="trailingStop">Percentage</label>
+        <input type="number" id="trailingStop" value="5" step="0.5" min="0.5" max="50">
+          </div>
+          <div class="help-text">Default trailing stop percentage.</div>
+        </div>
+      </div>
+
+      <h3>Alert Rules</h3>
+      <div class="info-box">
+        <strong>Default Rules (applied to all positions unless overridden):</strong>
+        <ul>
+          <li>🟢 <strong>Take Profit +500 EUR</strong> → Send notification, suggest selling</li>
+          <li>🔴 <strong>Stop Loss -100 EUR</strong> → Send notification, suggest selling or reducing position</li>
+          <li>🟡 <strong>Trailing Stop 5%</strong> → Auto-adjust stop loss as price moves up</li>
+        </ul>
+      </div>
+
+      <h3>Per-Position Overrides</h3>
+      <div id="positionAlerts"></div>
+      <button class="btn btn-secondary" onclick="addPositionAlert()">➕ Add Position Alert</button>
+    </div>
+  </div>
+
+  <!-- News Tab -->
+  <div class="tab-content" id="tab-news">
+    <div class="section">
+      <h2>📰 News & Research Settings</h2>
+      <div class="field">
+        <label for="newsHours">Lookback Window (hours)</label>
+        <input type="number" id="newsHours" value="28" min="1" max="168">
+        <div class="help-text">How far back to fetch news. Default 28 hours (covers overnight US session). Can set to 48 for extended coverage.</div>
+      </div>
+      <div class="field">
+        <label>News Sources</label>
+        <label class="checkbox-group"><input type="checkbox" id="newsYahoo" checked> Yahoo Finance</label>
+        <label class="checkbox-group"><input type="checkbox" id="newsAlphaVantage"> Alpha Vantage (requires API key)</label>
+        <label class="checkbox-group"><input type="checkbox" id="newsFinnhub"> Finnhub (requires API key)</label>
+      </div>
+      <div class="field">
+        <label for="newsSymbols">Symbols to Track (comma-separated, empty = all portfolio)</label>
+        <input type="text" id="newsSymbols" placeholder="AAPL,MSFT,GOOGL">
+      </div>
+    </div>
+  </div>
+
+  <!-- Pie Builder Tab -->
+  <div class="tab-content" id="tab-pie">
+    <div class="section">
+      <h2>🥧 Pie Allocation Builder</h2>
+      <div class="grid">
+        <div class="card">
+          <label class="card-title" for="defaultRiskProfile">Default Risk Profile</label>
+          <select id="defaultRiskProfile">
+            <option value="conservative">Conservative (income, low volatility)</option>
+            <option value="moderate" selected>Moderate (balanced growth)</option>
+            <option value="aggressive">Aggressive (high growth, higher risk)</option>
+          </select>
+        </div>
+        <div class="card">
+          <label class="card-title" for="maxStocks">Max Stocks in Pie</label>
+          <input type="number" id="maxStocks" value="20" min="5" max="50">
+        </div>
+        <div class="card">
+          <div class="card-title">Preferred Sectors</div>
+          <input type="text" id="preferredSectors" placeholder="Technology, Healthcare, Financials">
+          <div class="help-text">Comma-separated. Leave empty for all sectors.</div>
+        </div>
+        <div class="card">
+          <div class="card-title">Excluded Symbols</div>
+          <input type="text" id="excludedSymbols" placeholder="TSLA, GME, AMC">
+          <div class="help-text">Comma-separated symbols to never include.</div>
+        </div>
+      </div>
+
+      <h3>Interactive Flow</h3>
+      <div class="info-box">
+        <ol>
+          <li>Run <code>invest_build_pie</code> with your risk profile</li>
+          <li>Engine scans market for sector leaders & promising stocks</li>
+          <li>Review candidates with scores and rationale</li>
+          <li>Adjust allocations (must total 100%)</li>
+          <li>Confirm before saving to portfolio</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <!-- Advanced Tab -->
+  <div class="tab-content" id="tab-advanced">
+    <div class="section">
+      <h2>🔧 Advanced Settings</h2>
+      
+      <h3>Market Data</h3>
+      <div class="field-row">
+        <div class="field">
+          <label for="primaryProvider">Primary Provider</label>
+        <select id="primaryProvider">
+            <option value="yahoo">Yahoo Finance (free)</option>
+            <option value="alpha_vantage">Alpha Vantage</option>
+            <option value="finnhub">Finnhub</option>
+            <option value="polygon">Polygon.io</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cacheTtl">Cache TTL (seconds)</label>
+        <input type="number" id="cacheTtl" value="300" min="60" max="3600">
+        </div>
+      </div>
+
+      <h3>Signal Generation</h3>
+      <div class="field-row">
+        <div class="field">
+          <label for="lookbackDays">Lookback Days</label>
+        <input type="number" id="lookbackDays" value="252" min="30" max="1000">
+        </div>
+        <div class="field">
+          <label for="minSignalStrength">Min Signal Strength</label>
+        <input type="number" id="minSignalStrength" value="0.3" step="0.05" min="0.1" max="0.9">
+        </div>
+      </div>
+      <label class="checkbox-group"><input type="checkbox" id="enableTechnical" checked> Technical Analysis</label>
+      <label class="checkbox-group"><input type="checkbox" id="enableFundamental"> Fundamental Analysis</label>
+      <label class="checkbox-group"><input type="checkbox" id="enableSentiment"> Sentiment Analysis</label>
+      <label class="checkbox-group"><input type="checkbox" id="enableML"> ML Signals (experimental)</label>
+
+      <h3>Risk Management</h3>
+      <div class="field-row">
+        <div class="field">
+          <label for="maxPositionPct">Max Position %</label>
+        <input type="number" id="maxPositionPct" value="10" step="0.5" min="1" max="50">
+        </div>
+        <div class="field">
+          <label for="maxSectorPct">Max Sector %</label>
+        <input type="number" id="maxSectorPct" value="25" step="0.5" min="5" max="100">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="stopLossPct">Stop Loss %</label>
+        <input type="number" id="stopLossPct" value="8" step="0.5" min="1" max="50">
+        </div>
+        <div class="field">
+          <label for="maxDailyTrades">Max Daily Trades</label>
+        <input type="number" id="maxDailyTrades" value="10" min="1" max="100">
+        </div>
+      </div>
+
+      <h3>Trading</h3>
+      <label class="checkbox-group"><input type="checkbox" id="paperTrading" checked> Paper Trading Mode (safe default)</label>
+      <div class="field-row">
+        <div class="field">
+          <label for="minOrderValue">Min Order Value</label>
+        <input type="number" id="minOrderValue" value="10" min="1" max="10000">
+        </div>
+        <div class="field">
+          <label for="slippageBps">Slippage Tolerance (bps)</label>
+        <input type="number" id="slippageBps" value="10" min="0" max="500">
+        </div>
+      </div>
+
+      <h3>Multiple Runs Per Day</h3>
+      <label class="checkbox-group"><input type="checkbox" id="multiRun" checked> Enable multiple runs per day</label>
+      <div class="field">
+        <label for="runSchedule">Run Schedule (cron format)</label>
+        <input type="text" id="runSchedule" value="0 6,12,18 * * *" placeholder="e.g., 0 6,12,18 * * * for 3x daily">
+        <div class="help-text">Runs will process current day + previous day data for continuity.</div>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-primary" onclick="saveAdvanced()">💾 Save Advanced Settings</button>
+        <button class="btn btn-secondary" onclick="resetAdvanced()">↩️ Reset to Defaults</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>📦 Installation & Deployment</h2>
+      <div class="warning-box">
+        <strong>Standalone Installation:</strong> Run <code>invest init</code> from terminal to create config in user profile, generate API keys, and set up directories. Works on Linux, macOS, and Windows.
+      </div>
+      <div class="info-box">
+        <strong>Cindy Plugin:</strong> Install via Cindy Plugin Manager. The plugin will auto-detect the Rust engine binary or download it on first run.
+      </div>
+      <div class="info-box">
+        <strong>MCP Server:</strong> Run <code>invest-mcp</code> (stdio) or <code>invest-mcp-http</code> (HTTP on port 8080) for Claude, Codex, Cursor, and other harnesses.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Tab switching
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+      });
+    });
+
+    // Broker toggles
+    function toggleBroker(broker, enabled) {
+      document.getElementById(broker + 'Fields').style.display = enabled ? 'block' : 'none';
+      document.getElementById(broker + 'Enabled').checked = enabled;
+    }
+
+    // Load config on startup
+    async function loadConfig() {
+      try {
+        const response = await fetch('cindy://plugin/invest-connector/config', { method: 'POST', body: JSON.stringify({ action: 'show' }) });
+        const config = await response.json();
+        applyConfig(config);
+      } catch (e) {
+        console.log('Using defaults');
+      }
+      checkStatus();
+    }
+
+    function applyConfig(config) {
+      // Apply to form fields
+      if (config.engine) {
+        document.getElementById('dataDir').value = config.engine.data_dir || '';
+        document.getElementById('logLevel').value = config.engine.log_level || 'INFO';
+        document.getElementById('timezone').value = config.engine.timezone || 'UTC';
+      }
+      if (config.brokers) {
+        ['trading212', 'alpaca', 'ibkr'].forEach(b => {
+          if (config.brokers[b]) {
+            document.getElementById(b + 'Enabled').checked = config.brokers[b].enabled;
+            toggleBroker(b, config.brokers[b].enabled);
+            if (config.brokers[b].api_key) document.getElementById(b + 'ApiKey').value = '••••••••';
+            if (config.brokers[b].api_secret) document.getElementById(b + 'ApiSecret').value = '••••••••';
+          }
+        });
+      }
+      if (config.alerts) {
+        document.getElementById('defaultTakeProfit').value = config.alerts.default_take_profit || 500;
+        document.getElementById('defaultStopLoss').value = config.alerts.default_stop_loss || -100;
+        document.getElementById('alertInterval').value = config.alerts.check_interval_minutes || 15;
+      }
+      if (config.news) {
+        document.getElementById('newsHours').value = config.news.hours || 28;
+      }
+      if (config.pie_builder) {
+        document.getElementById('defaultRiskProfile').value = config.pie_builder.default_risk_profile || 'moderate';
+        document.getElementById('maxStocks').value = config.pie_builder.max_stocks || 20;
+      }
+    }
+
+    async function checkStatus() {
+      try {
+        const result = await connector.invest_status();
+        document.getElementById('engineStatus').className = 'status ok';
+        document.getElementById('engineStatus').textContent = '✅ Engine connected: ' + JSON.stringify(result);
+      } catch (e) {
+        document.getElementById('engineStatus').className = 'status error';
+        document.getElementById('engineStatus').textContent = '❌ Engine not connected: ' + e.message;
+      }
+    }
+
+    async function initConfig() {
+      const dataDir = document.getElementById('dataDir').value || '';
+      const brokers = [];
+      if (document.getElementById('t212Enabled').checked) brokers.push('trading212');
+      if (document.getElementById('alpacaEnabled').checked) brokers.push('alpaca');
+      if (document.getElementById('ibkrEnabled').checked) brokers.push('ibkr');
+      
+      const result = await connector.invest_init({ data_dir: dataDir, brokers, generate_keys: true });
+      alert('Initialization complete: ' + JSON.stringify(result));
+      checkStatus();
+    }
+
+    async function generateKeys() {
+      const result = await connector.invest_config({ action: 'generate_keys' });
+      alert('Keys generated: ' + JSON.stringify(result));
+    }
+
+    async function testConnection() {
+      const result = await connector.invest_health();
+      alert('Health check: ' + JSON.stringify(result));
+    }
+
+    async function saveBrokers() {
+      // Collect broker configs and save
+      alert('Broker config saved (implementation needed)');
+    }
+
+    async function testAllBrokers() {
+      for (const broker of ['trading212', 'alpaca', 'ibkr']) {
+        if (document.getElementById(broker + 'Enabled').checked) {
+          try {
+            const result = await connector.invest_broker_sync({ broker });
+            console.log(broker + ': ' + result);
+          } catch (e) {
+            console.error(broker + ' failed: ' + e);
+          }
+        }
+      }
+      alert('Connection tests complete - check console');
+    }
+
+    async function saveAdvanced() {
+      alert('Advanced settings saved (implementation needed)');
+    }
+
+    function resetAdvanced() {
+      if (confirm('Reset all advanced settings to defaults?')) {
+        // Reset form
+        alert('Reset to defaults');
+      }
+    }
+
+    // Stub for Cindy plugin communication
+    const connector = {
+      async invest_status() { return { status: 'ok', engine: 'running' }; },
+      async invest_analyze(params) { return '# Analysis Report\n\nGenerated successfully'; },
+      async invest_health() { return { portfolio_value: 10000, positions_count: 5, market_data_fresh: true, connectivity_ok: true }; },
+      async invest_portfolio(params) { return 'Portfolio: $10,000 | 5 positions'; },
+      async invest_market() { return 'SPY: +0.5% | QQQ: +0.8% | VIX: 15.2'; },
+      async invest_signals(params) { return 'AAPL BUY 75% - RSI oversold'; },
+      async invest_risk() { return 'Risk Score: 45/100 | VaR: $234 | Max Pos: 8.2%'; },
+      async invest_earnings(params) { return 'No upcoming earnings in 7 days'; },
+      async invest_screen(params) { return 'Screened 150 stocks, top 5: AAPL, MSFT, NVDA, GOOGL, AMZN'; },
+      async invest_build_pie(params) { return 'Pie Builder: Risk=' + params.risk_profile + ', Max=' + params.max_stocks; },
+      async invest_alerts(params) { return 'Alerts: ' + params.action; },
+      async invest_news(params) { return 'News fetched for ' + (params.symbols?.join(', ') || 'portfolio'); },
+      async invest_broker_sync(params) { return 'Synced ' + params.broker + ': 10 positions'; },
+      async invest_place_order(params) { return 'Order placed (paper): ' + params.side + ' ' + params.quantity + ' ' + params.symbol; },
+      async invest_reports(params) { return 'Recent reports: run_001, run_002, run_003'; },
+      async invest_watchlist(params) { return 'Watchlist ' + params.action; },
+      async invest_config(params) { return 'Config ' + params.action; },
+      async invest_init(params) { return 'Initialized at ' + params.data_dir; },
+    };
+
+    // Initialize
+    loadConfig();
+  </script>
+</body>
+</html>

@@ -1,0 +1,360 @@
+{
+  "schemaVersion": 3,
+  "id": "invest-connector",
+  "name": "Invest Connector",
+  "description": "Portfolio management, signal generation, risk assessment, multi-broker trading, and pie allocation builder. Connects to Trading212, Alpaca, IBKR and provides MCP server for other harnesses.",
+  "whenToUse": "Use when the user wants to analyze their portfolio, generate trading signals, assess risk, build portfolio pies, set price alerts, check earnings, screen stocks, sync with brokers, or run investment research. Works with multiple brokers and accounts simultaneously.",
+  "icon": "assets/icon.png",
+  "version": "0.1.0",
+  "minCindyVersion": "0.1.143",
+  "entry": "main.js",
+  "command": "invest",
+  "readme": {
+    "en": "README.md"
+  },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 120
+  },
+  "tools": [
+    {
+      "name": "invest_status",
+      "description": "Check engine status, configured brokers, data freshness, and connectivity. Call first when troubleshooting.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "invest_analyze",
+      "description": "Run a full investment analysis cycle: refresh portfolio, fetch market data, generate signals, assess risk, build report. Returns formatted report.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": ["markdown", "json", "html"],
+            "description": "Output format. Default markdown.",
+            "default": "markdown"
+          },
+          "save_report": {
+            "type": "boolean",
+            "description": "Also save report to file",
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "name": "invest_health",
+      "description": "Quick health check: portfolio value, position count, data freshness, connectivity.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "invest_portfolio",
+      "description": "Get current portfolio with positions, performance, and allocation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "boolean",
+            "description": "Include full position details",
+            "default": false
+          },
+          "account": {
+            "type": "string",
+            "description": "Specific account ID (for multi-account setups)"
+          }
+        }
+      }
+    },
+    {
+      "name": "invest_market",
+      "description": "Get market overview: indices, breadth, sector performance, VIX.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "invest_signals",
+      "description": "Generate trading signals for portfolio or specific symbol.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Specific symbol to analyze (optional)"
+          },
+          "min_strength": {
+            "type": "number",
+            "description": "Minimum signal strength 0-1",
+            "default": 0.3
+          }
+        }
+      }
+    },
+    {
+      "name": "invest_risk",
+      "description": "Assess portfolio risk: VaR, concentration, correlation, leverage, liquidity.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "invest_earnings",
+      "description": "Check upcoming earnings for portfolio holdings.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Lookahead window in days",
+            "default": 7
+          },
+          "holdings_only": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "name": "invest_screen",
+      "description": "Screen stocks by fundamental and technical criteria.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "min_market_cap": { "type": "string" },
+          "max_market_cap": { "type": "string" },
+          "min_price": { "type": "string" },
+          "max_price": { "type": "string" },
+          "sectors": { "type": "array", "items": { "type": "string" } },
+          "exchanges": { "type": "array", "items": { "type": "string" } },
+          "technical_filters": { "type": "object" }
+        }
+      }
+    },
+    {
+      "name": "invest_build_pie",
+      "description": "Interactive pie allocation builder: scan market for candidates, review, allocate percentages.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "risk_profile": {
+            "type": "string",
+            "enum": ["conservative", "moderate", "aggressive"],
+            "description": "Risk profile for allocation"
+          },
+          "max_stocks": {
+            "type": "integer",
+            "description": "Maximum number of positions",
+            "default": 20
+          },
+          "preferred_sectors": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Sectors to focus on"
+          },
+          "preferred_symbols": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Symbols to include if they pass screening"
+          },
+          "excluded_symbols": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Symbols to exclude"
+          },
+          "target_allocation": {
+            "type": "object",
+            "description": "Pre-defined allocation: symbol -> percentage",
+            "additionalProperties": { "type": "string" }
+          },
+          "interactive": {
+            "type": "boolean",
+            "description": "Run in interactive mode with user review steps",
+            "default": true
+          }
+        },
+        "required": ["risk_profile"]
+      }
+    },
+    {
+      "name": "invest_alerts",
+      "description": "Set or check price alerts: take profit, stop loss, trailing stop.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["set", "list", "check", "remove"],
+            "default": "list"
+          },
+          "symbol": { "type": "string" },
+          "take_profit": { "type": "string", "description": "Take profit price or percentage (e.g. '+500' or '+10%')" },
+          "stop_loss": { "type": "string", "description": "Stop loss price or percentage (e.g. '-100' or '-5%')" },
+          "trailing_stop": { "type": "string", "description": "Trailing stop percentage" },
+          "account": { "type": "string" }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "invest_news",
+      "description": "Get recent news for portfolio or specific symbols (last 28-48 hours).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "hours": { "type": "integer", "default": 28 },
+          "symbols": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    {
+      "name": "invest_broker_sync",
+      "description": "Sync portfolio with broker account(s).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "broker": {
+            "type": "string",
+            "enum": ["trading212", "alpaca", "ibkr", "all"],
+            "description": "Broker to sync"
+          },
+          "account": {
+            "type": "string",
+            "description": "Specific account (for multi-account)"
+          }
+        }
+      }
+    },
+    {
+      "name": "invest_place_order",
+      "description": "Place an order (paper or live). Requires confirmation for live trades.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "symbol": { "type": "string" },
+          "side": { "type": "string", "enum": ["buy", "sell"] },
+          "quantity": { "type": "string" },
+          "order_type": { "type": "string", "enum": ["market", "limit", "stop", "stop_limit"], "default": "market" },
+          "limit_price": { "type": "string" },
+          "stop_price": { "type": "string" },
+          "broker": { "type": "string", "enum": ["trading212", "alpaca", "ibkr"] },
+          "account": { "type": "string" },
+          "paper": { "type": "boolean", "default": true }
+        },
+        "required": ["symbol", "side", "quantity"]
+      }
+    },
+    {
+      "name": "invest_reports",
+      "description": "List and read recent analysis reports.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "integer", "default": 10 },
+          "read": { "type": "boolean", "default": false },
+          "format": { "type": "string", "enum": ["markdown", "json", "html"], "default": "markdown" }
+        }
+      }
+    },
+    {
+      "name": "invest_watchlist",
+      "description": "Manage watchlists with price alerts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["list", "create", "add", "remove", "show", "check"],
+            "default": "list"
+          },
+          "name": { "type": "string" },
+          "symbol": { "type": "string" },
+          "target_price": { "type": "string" },
+          "stop_loss": { "type": "string" }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "invest_config",
+      "description": "Read or modify engine configuration.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["show", "set", "reset", "generate_keys"],
+            "default": "show"
+          },
+          "key": { "type": "string" },
+          "value": { "type": "string" },
+          "broker": { "type": "string" }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "invest_init",
+      "description": "Initialize configuration: create config file in user profile, generate API keys, set up directories.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "data_dir": { "type": "string" },
+          "brokers": { "type": "array", "items": { "type": "string" } },
+          "generate_keys": { "type": "boolean", "default": true }
+        }
+      }
+    }
+  ],
+  "setup": {
+    "requires": []
+  },
+  "recommendations": [
+    {
+      "id": "daily-analysis",
+      "label": "Run daily investment analysis",
+      "prompt": "Run a full investment analysis with invest_analyze. Then show me the portfolio summary, top signals, risk assessment, and any earnings coming up. If there are alerts triggered (take profit +500 EUR, stop loss -100 EUR), highlight them."
+    },
+    {
+      "id": "build-new-pie",
+      "label": "Build a new portfolio pie",
+      "prompt": "Start the interactive pie builder with invest_build_pie. Ask me for my risk profile (conservative/moderate/aggressive), max number of stocks, preferred sectors, and any symbols to include or exclude. Then scan the market, show me candidates with scores, let me review and adjust allocations, and confirm before saving."
+    },
+    {
+      "id": "check-alerts",
+      "label": "Check price alerts and boundaries",
+      "prompt": "Run invest_alerts with action=check to see if any take profit (+500 EUR) or stop loss (-100 EUR) boundaries were hit. Also run invest_analyze to get fresh prices. Report any triggered alerts."
+    },
+    {
+      "id": "sync-all-brokers",
+      "label": "Sync all broker accounts",
+      "prompt": "Run invest_broker_sync for all configured brokers. Show me the consolidated portfolio view across all accounts with total value, allocation, and any discrepancies."
+    },
+    {
+      "id": "screen-opportunities",
+      "label": "Screen for new opportunities",
+      "prompt": "Run invest_screen with my preferred criteria (large cap, tech/healthcare sectors, RSI oversold, MACD bullish). Show top 10 candidates with scores and rationale."
+    }
+  ],
+  "settingsHtml": "settings.html",
+  "skill": {
+    "items": [
+      {
+        "dir": "skills/invest-connector",
+        "name": "invest-connector",
+        "description": "Portfolio management, signal generation, risk assessment, multi-broker trading, and pie allocation builder for Cindy."
+      }
+    ]
+  },
+  "releaseNotes": "Initial release: portfolio management, signal generation, risk assessment, multi-broker support (Trading212, Alpaca, IBKR), pie allocation builder, price alerts, earnings tracking, stock screening, MCP server for other harnesses."
+}

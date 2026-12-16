@@ -1,0 +1,12 @@
+{
+  "name": "invest-connector-tests",
+  "private": true,
+  "description": "Test harness for the Invest Connector project (not shipped)",
+  "scripts": {
+    "test:js": "node --test tests/js/",
+    "test:ui": "node tests/ui/settings.spec.mjs"
+  },
+  "devDependencies": {
+    "axe-core": "^4.11.0"
+  }
+}
