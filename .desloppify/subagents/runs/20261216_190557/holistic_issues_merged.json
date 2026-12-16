@@ -1,0 +1,926 @@
+{
+  "assessments": {
+    "abstraction_fitness": {
+      "score": 64.0,
+      "components": [
+        "Abstraction Leverage",
+        "Indirection Cost",
+        "Interface Honesty",
+        "Delegation Density",
+        "Definition Directness",
+        "Type Discipline"
+      ],
+      "component_scores": {
+        "Abstraction Leverage": 60.0,
+        "Indirection Cost": 70.0,
+        "Interface Honesty": 55.0,
+        "Delegation Density": 85.0,
+        "Definition Directness": 80.0,
+        "Type Discipline": 70.0
+      }
+    },
+    "ai_generated_debt": 52.0,
+    "api_surface_coherence": 54.0,
+    "authorization_consistency": 68.0,
+    "contract_coherence": 52.0,
+    "convention_outlier": 66.0,
+    "cross_module_architecture": 56.0,
+    "dependency_health": 74.0,
+    "design_coherence": 58.0,
+    "error_consistency": 60.0,
+    "high_level_elegance": 60.0,
+    "incomplete_migration": 54.0,
+    "initialization_coupling": 62.0,
+    "logic_clarity": 68.0,
+    "low_level_elegance": 70.0,
+    "mid_level_elegance": 55.0,
+    "naming_quality": 76.0,
+    "package_organization": 74.0,
+    "test_strategy": 58.0,
+    "type_safety": 72.0
+  },
+  "dimension_notes": {
+    "naming_quality": {
+      "evidence": [
+        "Domain vocabulary is consistent across Rust and JS (Position, Broker, PiePlan, AlertRule, sync_broker, build_pie).",
+        "PreTradeCheck.projected_position_pct is actually order_value/total_value, not the projected position after the order (crates/invest-core/src/lib.rs:1866).",
+        "RiskManager::corr derives a number from position count only, yet is named/consumed as correlation_risk; RiskManager::var uses a fixed 15% annual volatility constant.",
+        "TraderConfig::from maps TradingConfig.max_open_orders into max_daily_trades, so the field name no longer matches its source meaning.",
+        "Short internal names (mpr, scr, ccl, prs, pg, v95) are project-local but used consistently inside RiskManager."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "logic_clarity": {
+      "evidence": [
+        "check_earnings reads args.days only after check_upcoming has already run, so the parameter never affects the query (crates/invest-mcp/src/lib.rs:186-190).",
+        "MarketDataProvider::get_quote fetches into a HashMap and takes into_values().next(), so a failed symbol can yield another symbol's quote (crates/invest-core/src/lib.rs:838).",
+        "AlpacaBroker::place_order, get_account, get_order, get_quote all return Ok defaults, so callers cannot distinguish a stub from a real broker response.",
+        "InvestEngine::health_check hardcodes connectivity_ok: true and takes market_data_fresh from MarketSnapshot::is_fresh(), which fetch_snapshot always sets to true.",
+        "McpServer.initialized is written on initialize but never read, so tools/call is accepted before the handshake."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "type_safety": {
+      "evidence": [
+        "Rust side is strongly typed: Decimal for money, enums for SignalType/OrderSide/AlertKind, Result everywhere; cargo check --workspace --all-targets is clean except one dead_code warning.",
+        "JS side has no type annotations or JSDoc on exported plugin APIs (main.js tool handlers, settings.js methods), so ghost.json schemas are the only contract and they are not checked.",
+        "Settings handler config is `this.config = null` until load(); get()/set() assume it is an object with no guard.",
+        "Broker trait methods return fully-populated structs from stubs, so the types promise data that does not exist (Account::default(), Order::default())."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "medium",
+      "issues_preventing_higher_score": ""
+    },
+    "contract_coherence": {
+      "evidence": [
+        "ghost.json and main.js expose 18 invest_* tools; McpServer::call_tool implements 13 bare-named tools and has no screen_stocks, place_order, manage_watchlist, config or init handler, so those plugin calls end in 'Unknown tool'.",
+        "main.js/settings.js persist config.json while worker.cjs and both Rust binaries read config.yaml (EngineConfig::load), so UI-saved settings never reach the engine.",
+        "StorageConfig.backend defaults to 'sqlite' and sqlite_path is only used for its parent directory; Storage is JSON files on disk.",
+        "WindowsCredentialManager.getPassword always resolves null while its signature promises a stored password (cindy-plugin/settings.js).",
+        "StoredRun sets started_at and completed_at both from report.generated_at, so get_reports prints a meaningless completed time.",
+        "README says the plugin bridges via worker.cjs, but main.js contains a second bridge and ghost.json lists main.js as entry."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "error_consistency": {
+      "evidence": [
+        "Rust consistently uses anyhow::Result, but several failure paths are swallowed: YahooProvider skips failed symbols, FinnhubProvider inserts a zero-priced Quote even when the payload has no price, PortfolioManager::record_trade Sell on an unknown symbol silently no-ops.",
+        "ReportGenerator ignores unknown output formats (`_ => {}`) instead of erroring or warning.",
+        "AlertStore::remove and AlertStore::check discard write errors with `let _ = std::fs::write`, while AlertStore::set logs them - same operation, different policy.",
+        "JS: loadConfig catches and falls back to defaults; keyring getPassword resolves null on any error; set_alert silently substitutes 500/-100 when a string like '+10%' fails to parse.",
+        "Two bridges differ in failure handling: worker.cjs rejects pending requests on engine exit, main.js leaves them to time out."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "abstraction_fitness": {
+      "evidence": [
+        "MarketDataProviderTrait has three implementations, but AlphaVantageProvider and FinnhubProvider are stubs (history returns Ok(vec![]), Alpha Vantage key hardcoded to 'demo', Finnhub token empty).",
+        "Broker trait has three implementations; AlpacaBroker and IbkrBroker are pass-through stubs returning defaults.",
+        "MarketDataProvider::get_quote is a thin delegation to get_quotes that adds a lossy select - the wrapper costs more than it gives.",
+        "McpServer::call_tool is one large dispatcher rather than per-tool units, hiding the domain boundary between read-only and mutating tools.",
+        "The plugin has two independent JSON-RPC bridge implementations (main.js InvestConnector, worker.cjs InvestWorker) instead of one shared transport."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": "",
+      "sub_axes": {
+        "abstraction_leverage": 60.0,
+        "indirection_cost": 70.0,
+        "interface_honesty": 55.0,
+        "delegation_density": 85.0,
+        "definition_directness": 80.0,
+        "type_discipline": 70.0
+      }
+    },
+    "ai_generated_debt": {
+      "evidence": [
+        "settings.html ships a stub `connector` object whose methods return hardcoded strings ('Risk Score: 45/100', 'Portfolio: $10,000 | 5 positions'), so the page reports fake engine status as real.",
+        "saveBrokers and saveAdvanced are alert('... (implementation needed)') placeholders; resetAdvanced only alerts.",
+        "EarningsTracker::fetch is `Ok(vec![])`; ReportGenerator fills PerformanceMetrics with zeros and metadata with generation_time_ms: 0, config_hash: \"\".",
+        "Section-banner comments and restating comments ('// Tool implementations', '// Stub for Cindy plugin communication') are widespread.",
+        "main.js defines 18 one-line tool wrappers that only forward to InvestConnector methods."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "high_level_elegance": {
+      "evidence": [
+        "Crate split is coherent: invest-core is the engine, invest-mcp is transport/handshake, cindy-plugin is the harness integration.",
+        "invest-core is one 4356-line lib.rs holding config, portfolio, market data, signals, risk, trader, brokers, earnings, reporting, storage, engine, alerts and pie builder - every domain change lands in the same file.",
+        "Ownership is mostly predictable (one module per domain section), but InvestEngine aggregates ten collaborators in one struct.",
+        "README describes plugin, MCP, tests and CI accurately at a high level, while the plugin/engine config format mismatch means runtime reality diverges from the documented shared config."
+      ],
+      "impact_scope": "codebase",
+      "fix_scope": "architectural_change",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "mid_level_elegance": {
+      "evidence": [
+        "MCP -> engine seam is clean: McpServer holds one InvestEngine and formats results per tool.",
+        "Plugin -> engine seam is broken: both bridges spawn `invest mcp --stdio`, but this workspace ships invest-mcp (no 'mcp' subcommand) and invest-mcp-http; getEnginePath even probes target/release/invest, which is not produced here.",
+        "The two bridges pass different arguments (worker adds --config config.yaml, main.js does not) and use different env (RUST_LOG only in worker).",
+        "Settings page -> engine seam is a stub: applyConfig expects a config object but the fetch target is a cindy:// URL that only the harness could serve, and the connector never touches the real plugin.",
+        "Alert commands are re-read from disk per MCP call (new AlertStore per request), so the in-process RwLock does not coordinate with concurrent writers."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "architectural_change",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "low_level_elegance": {
+      "evidence": [
+        "Individual Rust functions are generally direct and readable (Position::update_price, PiePlan::from_scores, RiskManager helpers).",
+        "The JSON-RPC request/pending/timeout/handleResponse logic is duplicated almost verbatim between main.js and worker.cjs (~100 lines), with divergent timeouts (60s vs 120s) and exit handling.",
+        "McpServer::call_tool is a ~380-line match; each arm is coherent, but extraction level is uneven compared with the small focused helpers elsewhere in core.",
+        "YahooProvider::get_quotes nests five levels of Option/JSON access before inserting a quote."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "cross_module_architecture": {
+      "evidence": [
+        "Dependency direction is clean and acyclic: invest-mcp -> invest-core, cindy-plugin -> Rust binaries over stdio, no reverse imports.",
+        "The only real hub is invest-core/lib.rs, which every subsystem shares through one crate root; blast radius for any domain change is the whole file.",
+        "Architecture contract at the plugin boundary drifts from runtime: plugin expects an `invest` binary with an `mcp --stdio` subcommand and config.json; the workspace provides invest-mcp/invest-mcp-http reading config.yaml.",
+        "Two bridge modules (main.js, worker.cjs) implement the same transport independently, a missing shared boundary inside the plugin.",
+        "settings.js is exported for test use only; settings.html carries its own inline logic, so the plugin's settings concern is split across two files with no boundary between them."
+      ],
+      "impact_scope": "codebase",
+      "fix_scope": "architectural_change",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "initialization_coupling": {
+      "evidence": [
+        "main.js constructs `const connector = new InvestConnector()` at module load, which reads config.json from disk in the constructor - import-time file I/O.",
+        "worker.cjs constructs `const worker = new InvestWorker()` at load and installs stdin/SIGTERM handlers as import side effects; the engine is only spawned lazily.",
+        "settings.html declares `const connector` after the functions that reference it and calls loadConfig() at the end of the inline script, relying on top-level ordering (TDZ) rather than explicit initialization.",
+        "Both bridges mark initialized=true after a fixed sleep (1s/1.5s) rather than on a handshake response, so readiness is a timer, not a protocol event."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "convention_outlier": {
+      "evidence": [
+        "Package has no \"type\": \"module\", yet files mix .js (CommonJS), .cjs (worker) and .mjs (UI test) extensions for the same module system.",
+        "Export styles differ between siblings: main.js exports a plugin object with tool methods, settings.js exports named classes, worker.cjs exports nothing and runs as a process.",
+        "Two config formats coexist (config.json in JS, config.yaml in Rust/worker), with no documented rationale.",
+        "tests/ is split by runtime (js, ui) which is consistent; Rust tests live inline in the single lib.rs rather than a tests/ directory."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "dependency_health": {
+      "evidence": [
+        "strum is declared in invest-core's dependencies but never referenced anywhere in the source (grep finds zero uses).",
+        "rust_decimal_macros is a normal dependency although only the #[cfg(test)] module uses dec!; it belongs in dev-dependencies.",
+        "No competing libraries for the same job: one HTTP client (reqwest), one JSON lib (serde_json), one config lib (config), one async runtime (tokio).",
+        "Cargo.lock resolves cleanly; cargo check reports no version conflicts. Workspace dependencies list entries no member uses (e.g. strum in the workspace table)."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "test_strategy": {
+      "evidence": [
+        "invest-core has 19 unit tests, including good wiremock integration tests for the Trading212 broker (account/positions/order/error/cancel).",
+        "invest-mcp has zero tests: no coverage of JSON-RPC dispatch, notifications, error codes, or bearer auth on the HTTP handler.",
+        "tests/js covers settings.js only (4 tests); neither main.js nor worker.cjs - the plugin's actual transport - is exercised.",
+        "UI test covers settings.html structure and clicks, but because the connector is a stub it cannot verify real plugin behavior.",
+        "No test asserts the plugin tool catalog matches the MCP server's tools, so the divergence goes undetected.",
+        "EngineConfig::load tests are round-trip/parse only; no test for the config.json vs config.yaml expectation."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "api_surface_coherence": {
+      "evidence": [
+        "MCP tool names are bare (analyze, get_portfolio) while the plugin tool names are invest_* wrappers - two vocabularies for the same operations.",
+        "Same parameter rendered differently: ghost.json declares take_profit/stop_loss/quantity as strings ('+500', '-5%'), MCP parses them as Decimal and silently falls back to 500/-100.",
+        "Defaults disagree across layers: build_pie max_stocks defaults to 10 in the MCP server, 20 in ghost.json/main.js, and 20 in settings defaults.",
+        "set_alert ignores the `action` argument (set/list/check/remove all become set), and there is no remove path in MCP despite ghost.json's enum.",
+        "get_reports accepts read/format from the plugin but the MCP tool only uses limit.",
+        "Trader::generate_decisions takes &RiskAssessment and discards it."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "authorization_consistency": {
+      "evidence": [
+        "HTTP MCP: bearer auth is enforced when internal_keys.json has mcp_api_key, but the endpoint starts unauthenticated with only a tracing::warn when no key exists; --no-auth can disable it.",
+        "/health is explicitly public and documented, which is appropriate.",
+        "Token comparison `auth != format!(\"Bearer {}\", expected)` is a plain string compare, not constant-time.",
+        "stdio transport has no auth, which is acceptable for a locally spawned process.",
+        "Broker credentials are read from config.yaml and passed as Bearer headers; no permission string literals or per-route inconsistency beyond the above."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit",
+      "confidence": "medium",
+      "issues_preventing_higher_score": ""
+    },
+    "incomplete_migration": {
+      "evidence": [
+        "Config migration is half-done: JSON (main.js, settings.js) vs YAML (worker.cjs, EngineConfig).",
+        "Storage config still advertises sqlite/redis backends while the implementation is file-backed JSON.",
+        "settings.js (class-based settings + keyring) coexists with the fully inline script in settings.html; only the tests import settings.js, so the old path was never removed.",
+        "Both bridges reference a legacy `invest` binary while the workspace now builds invest-mcp / invest-mcp-http.",
+        "No tracking TODOs exist for any of these; several placeholders say 'implementation needed' without an owner."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    },
+    "package_organization": {
+      "evidence": [
+        "Workspace layout is clear: crates/invest-core (engine), crates/invest-mcp (transport), cindy-plugin (harness), skills, tests/{js,ui}.",
+        "cindy-plugin is a flat 4-file directory (main.js, settings.js, settings.html, ghost.json) plus node/worker.cjs; small enough that flat is appropriate, though worker.cjs owns the declared node entry while main.js owns a parallel bridge.",
+        "Tests are organized by runtime rather than mirroring production paths, which is reasonable for this size.",
+        "scorecard.png (a generated desloppify artifact) is committed at the repo root; target/ is present locally but gitignored.",
+        "No directory exceeds 10 files, no reciprocal coupling between directories, so no splitting is warranted."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit",
+      "confidence": "medium",
+      "issues_preventing_higher_score": ""
+    },
+    "design_coherence": {
+      "evidence": [
+        "InvestEngine is a composition root of ten collaborators - cohesive, but it means every subsystem is reachable from one struct.",
+        "McpServer::call_tool mixes formatting, argument parsing, I/O and business orchestration in one 380-line match, so a single tool change touches the same body as all others.",
+        "main.js carries four responsibilities: plugin entry, JSON-RPC bridge, tool handler table, and a standalone CLI (require.main block).",
+        "settings.html mixes presentation, event wiring and a fake backend; settings.js duplicates the backend half.",
+        "Risk assessment exposes numbers derived from fixed constants (corr from position count, 15% vol VaR, credit_risk 10, max_drawdown 0) as if they were measured risk."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "architectural_change",
+      "confidence": "high",
+      "issues_preventing_higher_score": ""
+    }
+  },
+  "dimension_judgment": {
+    "naming_quality": {
+      "dimension_character": "Names are domain-specific and consistent across languages (Position, PiePlan, sync_broker), so navigation is easy. The defects are concentrated where a heuristic is named as if it were a measurement (correlation_risk, var) or where a field name describes something else (projected_position_pct, max_daily_trades from max_open_orders).",
+      "score_rationale": "Most names communicate intent and follow codebase norms; a handful of misleading metric/field names keep it below the 'uniformly precise' band. 76 reflects good vocabulary with localized honesty gaps, not broad naming drift."
+    },
+    "logic_clarity": {
+      "dimension_character": "Individual functions are usually direct with early returns and explicit state, and the Rust control flow is easy to follow. Several paths do not do what they claim: an argument read after use, a quote fetched by an arbitrary HashMap value, hardcoded health booleans, and a handshake flag that is never consulted.",
+      "score_rationale": "The code is generally clear locally, but there are multiple provable mismatches between intent and behavior across the MCP and broker layers. That puts it in the low-70s/high-60s rather than the high band."
+    },
+    "type_safety": {
+      "dimension_character": "The Rust engine is rigorously typed with Decimal money and enums for domain states, and it compiles cleanly. The JS plugin has no types at all, and the trait stubs return fully-typed structs that are indistinguishable from real data, which weakens the type promises at the boundary.",
+      "score_rationale": "Strong static typing in the largest component is offset by untyped JS surface and type-shaped stubs that lie about their payload. 72 reflects that mix."
+    },
+    "contract_coherence": {
+      "dimension_character": "Many public surfaces disagree with what is actually delivered: the plugin advertises tools the server does not implement, the settings UI writes a config format the engine does not read, storage config advertises sqlite while writing JSON, and a keyring getter always returns null. Some contracts (Trading212 broker parsing, MCP envelope shape) are honored precisely.",
+      "score_rationale": "Contract violations span plugin, engine and settings and would mislead a new team member in the first 30 seconds. The few well-honored contracts keep it from the bottom band, so 52."
+    },
+    "error_consistency": {
+      "dimension_character": "The Rust code uses one error strategy (anyhow::Result) and propagates in most paths, and the JS uses try/catch consistently in shape. But several I/O and network failures are swallowed into empty or zero data, write errors are discarded in some alert paths and logged in others, and the two bridges handle engine exit differently.",
+      "score_rationale": "A coherent global strategy exists, yet failure modes are unpredictable at exactly the boundaries where data trust matters. 60 is the middle band: consistent shape, inconsistent discipline."
+    },
+    "abstraction_fitness": {
+      "dimension_character": "The trait seams (MarketDataProviderTrait, Broker) are the right shape and each has multiple implementations, but most implementations are stubs, so the abstraction has less leverage than its surface suggests. The plugin duplicates its transport instead of sharing one bridge, and get_quote is a lossy pass-through.",
+      "score_rationale": "Interfaces are earned in principle but under-implemented in practice, and there is real duplication where a shared boundary belongs. 64 with sub-axes reflecting honest-but-thin interfaces."
+    },
+    "ai_generated_debt": {
+      "dimension_character": "The codebase carries classic generated boilerplate: a fake connector in the settings page returning canned strings, placeholder handlers that only alert, zero-filled metric structs, empty fetch stubs, and section-banner/restating comments. Real logic does exist around them, so it is debt layered on a working core rather than a wholly generated shell.",
+      "score_rationale": "Numerous placeholders are presented as finished features, which is the hallmark of unedited generation. Some of it is clearly intentional scaffolding, but none is marked as such, so 52."
+    },
+    "high_level_elegance": {
+      "dimension_character": "The top-level split into engine, MCP transport and Cindy plugin maps cleanly to domain capabilities and a new engineer can explain each crate's role. Within invest-core, however, every domain lives in one 4356-line file, and the plugin's responsibilities are split between two files with no boundary between them.",
+      "score_rationale": "Excellent macro decomposition at the workspace level is undercut by a monolithic core and an unclear plugin ownership seam. 60 reflects a solid shape with one dominant structural shortcut."
+    },
+    "mid_level_elegance": {
+      "dimension_character": "The MCP-to-engine handoff is clean and explicit, with one obvious translation point per tool. The plugin-to-engine handoff is not: two bridges with different args, a binary name that does not exist in this workspace, and a config format mismatch mean the seam cannot work end-to-end, and the settings page talks to a stub instead of the plugin.",
+      "score_rationale": "Handoffs are excellent in one direction and broken in the other, which is precisely the seam-quality dimension. 55 reflects that split."
+    },
+    "low_level_elegance": {
+      "dimension_character": "Function bodies are generally direct and intention-revealing, with bounded mutation (RwLock-guarded portfolio state, explicit cache writes) and no defensive sprawl. The main craft defects are the near-verbatim JSON-RPC bridge duplicated across two files with divergent behavior and the very large call_tool match.",
+      "score_rationale": "Local code quality is decent and consistent; duplication and one oversized dispatcher keep it at 70 rather than higher."
+    },
+    "cross_module_architecture": {
+      "dimension_character": "Dependency direction is exemplary and acyclic (mcp depends on core, plugin talks over stdio), and the only hub is the core crate root, which is shared by design. Boundary integrity at the plugin link fails, though: the plugin's assumed engine binary, CLI shape and config file contradict what the workspace actually builds, and transport logic is duplicated instead of shared.",
+      "score_rationale": "Clean topology is offset by a real contract drift across the one external boundary and a missing shared boundary inside the plugin. 56."
+    },
+    "initialization_coupling": {
+      "dimension_character": "There are no cross-module boot-order dependencies in Rust; construction is explicit in InvestEngine::new. In JS, singletons are created at import time (connector reads config from disk, worker installs stdin/signal handlers), and readiness is a fixed sleep rather than a handshake, which makes initialization timing-dependent.",
+      "score_rationale": "Import-time side effects and timer-based readiness are real coupling smells, but they are contained to the plugin and don't create hidden cycles. 62."
+    },
+    "convention_outlier": {
+      "dimension_character": "Within each language the conventions are consistent: Rust uses snake_case and derives, JS uses camelCase tool methods and CommonJS. Across the plugin, sibling files differ in extension (.js/.cjs/.mjs), export style (plugin object vs named classes vs process entry), and config format, with no rationale documented.",
+      "score_rationale": "There is genuine style drift among siblings but it is small-scale and does not impede navigation much. 66."
+    },
+    "dependency_health": {
+      "dimension_character": "Dependencies are few, single-purpose and conflict-free: one HTTP client, one async runtime, one config library. The defects are unused declarations (strum in invest-core) and a test-only macro crate in normal dependencies, plus workspace entries nothing consumes.",
+      "score_rationale": "No bloat, no duplication, no version conflicts; only hygiene issues. 74."
+    },
+    "test_strategy": {
+      "dimension_character": "Core logic and the Trading212 broker have meaningful unit and mock-HTTP tests, and the settings UI has structural/axe checks. The MCP server, HTTP auth, and the plugin transport have no tests at all, and the UI test validates a stub page, so the failure modes that actually break integration are unverified.",
+      "score_rationale": "Good coverage of one subsystem, zero of the ones carrying the cross-module contracts. 58."
+    },
+    "api_surface_coherence": {
+      "dimension_character": "The public surfaces use two naming vocabularies and disagree on parameter types, defaults and accepted actions: string-encoded decimals in the plugin vs Decimal in MCP, different max_stocks defaults, an `action` argument the server ignores, and a risk assessment parameter the trader discards.",
+      "score_rationale": "Similar operations are exposed inconsistently across the two APIs, which is the core of this dimension. Some individual tool schemas are well-formed, so 54 rather than lower."
+    },
+    "authorization_consistency": {
+      "dimension_character": "There is exactly one authenticated surface (HTTP MCP) and it applies a single bearer-token check uniformly, with a documented public health route and an explicit --no-auth escape hatch. Weaknesses are that auth silently defaults to open when no key exists and the comparison is not constant-time.",
+      "score_rationale": "The policy is consistent across routes and layers; the gaps are about defaults and comparison hygiene rather than inconsistent enforcement. 68."
+    },
+    "incomplete_migration": {
+      "dimension_character": "Several migrations are frozen halfway: JSON to YAML config, sqlite/redis to file storage, settings.js to inline HTML, `invest` to invest-mcp. Old and new paths are both present and both referenced, with no tracking markers or ownership.",
+      "score_rationale": "Old+new coexistence is pervasive and actively confusing at the plugin boundary, which is the defining failure of this dimension. Some coexistence is intentional compatibility, so 54."
+    },
+    "package_organization": {
+      "dimension_character": "Directory layout is small and legible: two Rust crates by responsibility, a flat plugin directory with a node/ subfolder, and tests split by runtime. Every file is where ownership says it should be; the only blemish is a generated scorecard.png at the root and the split settings concern between settings.js and settings.html.",
+      "score_rationale": "Placement matches ownership with no overloaded or fragmented directories, so this is one of the stronger dimensions. Minor root artifact and the settings split keep it at 74."
+    },
+    "design_coherence": {
+      "dimension_character": "The engine is composed as collaborating subsystems rather than tangled calls, but individual units overreach: a 380-line tool dispatcher, a plugin entry that is also a bridge, a handler table and a CLI, and a settings page that embeds a fake backend. Risk numbers are also presented as measurements when they are constants.",
+      "score_rationale": "Several functions and files genuinely do too many things or claim more than they compute. The composition root itself is sound, so 58."
+    }
+  },
+  "issues": [
+    {
+      "dimension": "contract_coherence",
+      "identifier": "plugin_tool_catalog_divergence",
+      "summary": "Plugin exposes five tools the MCP server does not implement, so those calls fail at runtime",
+      "confidence": "high",
+      "suggestion": "Define one canonical tool catalog (name, params, defaults) and generate both the ghost.json entries and the MCP match/tool_definitions from it, or implement the missing five tools in invest-mcp. Add a test asserting the plugin method table is a subset of the server's tools.",
+      "related_files": [
+        "cindy-plugin/main.js",
+        "cindy-plugin/ghost.json",
+        "crates/invest-mcp/src/lib.rs"
+      ],
+      "evidence": [
+        "main.js calls screen_stocks, place_order, manage_watchlist, config and init (lines 205-250); McpServer::call_tool's match has no arms for them and bails with 'Unknown tool'.",
+        "ghost.json advertises 18 invest_* tools; tool_definitions() in invest-mcp lists 13 bare-named tools.",
+        "invest_alerts passes {action, ...} to set_alert, but set_alert has no action handling."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "cross_module_architecture",
+      "identifier": "engine_invocation_mismatch",
+      "summary": "Both plugin bridges spawn an `invest` binary with an `mcp --stdio` subcommand that this workspace does not build",
+      "confidence": "high",
+      "suggestion": "Point both bridges at the invest-mcp binary with `--config <path>` (no 'mcp' subcommand), or keep a single documented `invest` launcher and have this repo build it. Share one getEnginePath implementation and one arg builder.",
+      "related_files": [
+        "cindy-plugin/main.js",
+        "cindy-plugin/node/worker.cjs",
+        "crates/invest-mcp/Cargo.toml"
+      ],
+      "evidence": [
+        "main.js start(): args = ['mcp', '--stdio']; worker.cjs start(): args = ['--config', configFile, 'mcp', '--stdio'].",
+        "invest-mcp's clap CLI only accepts --config/--data_dir; 'mcp' would be rejected as an unexpected argument.",
+        "getEnginePath probes target/release/invest and target/debug/invest; the workspace produces invest-mcp and invest-mcp-http.",
+        "worker.cjs honors INVEST_BIN_PATH, main.js does not."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "logic_clarity",
+      "identifier": "earnings_days_ignored",
+      "summary": "check_earnings reads the `days` argument after the query, so the parameter has no effect",
+      "confidence": "high",
+      "suggestion": "Parse `days` before the call and pass it into check_upcoming (e.g. check_upcoming(&p, days) or a temporary override), so the message and the filter use the same value.",
+      "related_files": [
+        "crates/invest-mcp/src/lib.rs"
+      ],
+      "evidence": [
+        "let events = self.engine.earnings_tracker.check_upcoming(&p).await?; then let days = args.get(\"days\")....unwrap_or(7);",
+        "check_upcoming filters with self.config.lookahead_days (default 7) from EngineConfig, never the requested value.",
+        "No upcoming earnings in {} days. is the only other use of days."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit"
+    },
+    {
+      "dimension": "error_consistency",
+      "identifier": "silent_partial_market_data",
+      "summary": "Network and parse failures turn into empty or zero-valued quotes that flow onward as real prices",
+      "confidence": "high",
+      "suggestion": "Count failures per batch and return an error (or a partial-result struct with explicit missing symbols) when nothing or only part of the batch succeeded. Do not insert placeholder zero quotes, and derive is_fresh from the oldest quote timestamp rather than setting it unconditionally.",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "YahooProvider::get_quotes uses `Err(_) => continue` for both send and json errors.",
+        "FinnhubProvider inserts a Quote even when the payload has no price field (dec(\"c\").unwrap_or(Decimal::ZERO)), and its token is empty.",
+        "AlphaVantageProvider hardcodes apikey=demo and its get_history returns Ok(vec![]).",
+        "MarketSnapshot::is_fresh is always true after fetch_snapshot, so health_check reports fresh market data even when every quote was skipped."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "abstraction_fitness",
+      "identifier": "stub_trait_implementations",
+      "summary": "Two of three market-data providers and two of three brokers are empty stubs, so the trait families have one real implementation each",
+      "confidence": "high",
+      "suggestion": "Either implement the providers/brokers or remove them from the trait registry until they are real; when a fallback provider cannot be constructed, surface it instead of dropping it silently. Keeping stub impls in production paths means the abstraction's cost is paid without leverage.",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "AlphaVantageProvider::get_history and FinnhubProvider::get_history return Ok(vec![]); search_symbols returns Ok(vec![]).",
+        "AlpacaBroker and IbkrBroker implement every Broker method with defaults or empty vectors.",
+        "MarketDataProvider::new silently drops fallbacks whose create_provider fails, so a config naming an unsupported provider is partially ignored."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "ai_generated_debt",
+      "identifier": "fake_settings_connector",
+      "summary": "The settings page is wired to a stub connector that returns canned data, and key actions are unwritten placeholders",
+      "confidence": "high",
+      "suggestion": "Remove the stub connector and bind the page to the real plugin API (or mark the page clearly as a mock and exclude it from shipped settingsHtml). Implement or hide the unfinished actions rather than alerting success.",
+      "related_files": [
+        "cindy-plugin/settings.html"
+      ],
+      "evidence": [
+        "const connector = { invest_status() { return { status: 'ok', engine: 'running' }; }, invest_risk() { return 'Risk Score: 45/100 | VaR: $234 | Max Pos: 8.2%'; }, ... } - 18 hardcoded methods.",
+        "async function saveBrokers() { alert('Broker config saved (implementation needed)'); } and the same for saveAdvanced.",
+        "resetAdvanced only alerts; checkStatus displays the stub's fake success as 'Engine connected'.",
+        "loadConfig fetches a cindy:// URL and silently falls back to defaults when it fails."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "low_level_elegance",
+      "identifier": "duplicated_jsonrpc_bridge",
+      "summary": "The spawn/response/pending/timeout transport is implemented twice with divergent behavior",
+      "confidence": "high",
+      "suggestion": "Extract one shared transport module (engine discovery, spawn, line-delimited request/response, pending map, timeout, exit rejection) and have both entry points use it. Keep the plugin tool table in main.js and the stdin loop in worker.cjs.",
+      "related_files": [
+        "cindy-plugin/main.js",
+        "cindy-plugin/node/worker.cjs"
+      ],
+      "evidence": [
+        "InvestConnector and InvestWorker each implement getEnginePath, start, handleResponse, call, stop with nearly identical bodies.",
+        "Divergences: 60s vs 120s timeout; worker rejects pending requests on engine exit, main.js does not; worker passes --config and RUST_LOG, main.js does not; main.js sets initialized=true after a 1s sleep even if the spawn errored.",
+        "ghost.json declares main.js as entry and node/worker.cjs as the node protocol entry, so both are loaded."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor",
+      "reasoning": "Duplication is real and extraction is warranted; the 'orphaned/dead file' part of the signal is a false positive because ghost.json loads node/worker.cjs as the node entry."
+    },
+    {
+      "dimension": "incomplete_migration",
+      "identifier": "orphaned_settings_module",
+      "summary": "settings.js is no longer used by the settings page; only tests import it, while settings.html carries its own inline implementation",
+      "confidence": "high",
+      "suggestion": "Load settings.js from settings.html and delete the inline duplicate (or delete settings.js and move its keyring/validation logic into the real page). Keep one source of truth for defaults.",
+      "related_files": [
+        "cindy-plugin/settings.js",
+        "cindy-plugin/settings.html",
+        "tests/js/settings.test.cjs"
+      ],
+      "evidence": [
+        "settings.html contains one inline <script> (lines 442-589) and never references settings.js.",
+        "settings.js exports { InvestSettings, FileKeyring } with the comment 'Export for use in main.js', but main.js does not import it.",
+        "tests/js/settings.test.cjs is the only importer of settings.js.",
+        "The two implementations define different defaults (news.sources ['yahoo','alpha_vantage'] in main.js vs ['yahoo'] in settings.js; ibkr.readonly only in settings.js)."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "design_coherence",
+      "identifier": "mcpserver_dispatch_monolith",
+      "summary": "call_tool is a ~380-line match mixing argument parsing, orchestration and formatting, and the handshake flag it should gate on is never read",
+      "confidence": "high",
+      "suggestion": "Split tools into per-tool functions (or a small dispatch table) grouped by read-only vs mutating, share the portfolio-refresh+snapshot setup, and gate tools/call on `initialized` (returning -32002 when not initialized).",
+      "related_files": [
+        "crates/invest-mcp/src/lib.rs"
+      ],
+      "evidence": [
+        "async fn call_tool(&self, name: &str, args: Value) -> anyhow::Result<String> spans from 'analyze' to the catch-all bail!, with per-arm ad-hoc arg parsing (str_list closure, parse_dec closure defined inside one arm).",
+        "McpServer.initialized is set in the initialize arm and never read anywhere, so tools/call is served before initialize.",
+        "Three tools refresh the portfolio and fetch a snapshot identically (get_market_overview, generate_signals, assess_risk), repeating the same orchestration."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "test_strategy",
+      "identifier": "untested_mcp_and_bridge",
+      "summary": "The MCP server, HTTP auth and plugin transport have no tests at all",
+      "confidence": "high",
+      "suggestion": "Add Rust tests for McpServer::handle and the HTTP auth handler (tower oneshot or axum test), plus a node test that stubs child_process.spawn to verify the bridge request/response and timeout paths. Add one cross-layer test asserting plugin tools are all present in tool_definitions().",
+      "related_files": [
+        "crates/invest-mcp/src/lib.rs",
+        "crates/invest-mcp/src/http_main.rs",
+        "cindy-plugin/main.js",
+        "cindy-plugin/node/worker.cjs"
+      ],
+      "evidence": [
+        "cargo test --workspace: invest-mcp lib/bin/http targets each report 0 tests.",
+        "No test exercises McpServer::handle for initialize, notifications, unknown method (-32601) or tools/call error wrapping.",
+        "No test exercises mcp_handler bearer auth (the only authorization surface).",
+        "tests/js covers settings.js only; neither bridge is imported by any test.",
+        "Because the tool catalog test is missing, the plugin/server divergence is invisible to CI."
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "dependency_health",
+      "identifier": "unused_strum_and_prod_macro_dep",
+      "summary": "strum is declared but unused, and rust_decimal_macros is a production dependency although only tests use it",
+      "confidence": "high",
+      "suggestion": "Remove strum from invest-core (and the workspace table if unused) and move rust_decimal_macros to [dev-dependencies].",
+      "related_files": [
+        "crates/invest-core/Cargo.toml",
+        "Cargo.toml"
+      ],
+      "evidence": [
+        "grep for strum in invest-core source returns nothing; it is listed under [dependencies] with features = [\"derive\"].",
+        "rust_decimal_macros is under [dependencies] but dec! appears only inside #[cfg(test)] mod tests.",
+        "The workspace [workspace.dependencies] block also declares entries no member consumes (strum, and empty section headers with no deps)."
+      ],
+      "impact_scope": "local",
+      "fix_scope": "single_edit"
+    },
+    {
+      "dimension": "high_level_elegance",
+      "identifier": "monolithic_core_crate",
+      "summary": "invest-core is a single 4356-line lib.rs containing every engine domain",
+      "confidence": "high",
+      "suggestion": "Split lib.rs into domain modules (config, portfolio, market, signals, risk, trader, broker, earnings, reporting, storage, engine, alerts, pie) with lib.rs as a re-export surface. Move tests next to their module. Do it in one mechanical move first, then refactor.",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "One file holds config (7 structs+), portfolio, market data providers, signals, risk, trader, broker trait + 3 impls, earnings, reporting, storage, engine, scoring, alerts and pie builder - roughly a dozen domains separated only by banner comments.",
+        "Every domain change touches the same file, so ownership and review boundaries cannot follow domains.",
+        "The README calls invest-core 'Engine library (vendored)', which explains the origin but not the current single-file shape."
+      ],
+      "impact_scope": "codebase",
+      "fix_scope": "architectural_change"
+    },
+    {
+      "dimension": "initialization_coupling",
+      "identifier": "import_time_singletons",
+      "summary": "Plugin singletons are constructed at import time, and engine readiness is a fixed sleep rather than a handshake",
+      "confidence": "high",
+      "suggestion": "Export a factory (createConnector()) instead of a module-level instance, wire stdin/signal handlers in an explicit start() called by the entry point, and replace the sleep with the MCP initialize/initialized exchange (resolve when the response arrives, reject on process error or exit).",
+      "related_files": [
+        "cindy-plugin/main.js",
+        "cindy-plugin/node/worker.cjs",
+        "cindy-plugin/settings.html"
+      ],
+      "evidence": [
+        "main.js: const connector = new InvestConnector(); the constructor calls loadConfig() which does fs.existsSync/readFileSync.",
+        "worker.cjs: const worker = new InvestWorker(); plus process.stdin.on(...) and SIGTERM/SIGINT handlers registered at module scope.",
+        "Both start() implementations do `await new Promise(r => setTimeout(r, 1000|1500)); this.initialized = true;` - the error handler can set initialized=false before the timer, after which the timer sets it back to true.",
+        "settings.html declares `const connector` after the functions that reference it and relies on the final loadConfig() call for ordering."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "authorization_consistency",
+      "identifier": "optional_http_auth_defaults_open",
+      "summary": "The HTTP MCP endpoint starts unauthenticated when no key file exists, and the bearer check is not constant-time",
+      "confidence": "medium",
+      "suggestion": "Require a key unless the bind address is loopback (or unless --no-auth is explicit), and compare tokens in constant time (e.g. subtle::ConstantTimeEq or a constant-time byte compare). Log the resolved key path so operators can verify where it is read from.",
+      "related_files": [
+        "crates/invest-mcp/src/http_main.rs"
+      ],
+      "evidence": [
+        "let api_key = if cli.no_auth { None } else { load_api_key() }; when None the handler enforces nothing; only a tracing::warn is emitted.",
+        "if auth != format!(\"Bearer {}\", expected) compares strings directly, leaking length/prefix timing.",
+        "load_api_key uses dirs::config_dir()/invest-connector/internal_keys.json while the JS plugin uses APPDATA or ~/.config - consistent on Win/Linux, but undocumented in code.",
+        "/health is public (documented and appropriate)."
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit"
+    },
+    {
+      "dimension": "naming_quality",
+      "identifier": "terse_helper_names",
+      "summary": "Risk helpers use opaque abbreviations (comp, var, liq, mkt_risk) instead of the domain vocabulary used by the public structs",
+      "confidence": "medium",
+      "suggestion": "Rename helpers to composite_risk_score, value_at_risk, liquidity_score, market_risk_score, max_position_pct, max_sector_concentration_pct, correlation_risk_pct",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "RiskManager private helpers are named comp, var, liq, mkt_risk, max_pos, sector_conc, corr while the public fields spell out portfolio_risk_score, var_95_1d, liquidity_score"
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "type_safety",
+      "identifier": "float_decimal_mixing",
+      "summary": "Prices and scores flow through f64 conversions with unwrap_or defaults, losing precision and masking failures",
+      "confidence": "medium",
+      "suggestion": "Centralize JSON-to-Decimal parsing in one helper returning Result, and propagate parse failures instead of substituting ZERO/50.0",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "Decimal::try_from(v).unwrap_or(Decimal::ZERO) is repeated for every numeric JSON field in the market providers",
+        "to_f64().unwrap_or(50.0) in signal RSI handling substitutes a magic value when conversion fails"
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "mid_level_elegance",
+      "identifier": "duplicated_renderers_and_pipelines",
+      "summary": "Markdown rendering and the analysis pipeline exist twice (core and CLI) with diverging output",
+      "confidence": "high",
+      "suggestion": "Expose one renderer from core and have the CLI print it; add engine methods for the pipeline steps the CLI needs",
+      "related_files": [
+        "crates/invest-core/src/lib.rs",
+        "crates/invest-cli/src/main.rs"
+      ],
+      "evidence": [
+        "ReportGenerator::render_md writes files during analysis while format_report_markdown in the CLI re-renders the same Report with different sections",
+        "The CLI Risk and Trade commands rebuild refresh\u2192snapshot\u2192signals\u2192risk by hand instead of calling engine methods"
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "architectural_change"
+    },
+    {
+      "dimension": "convention_outlier",
+      "identifier": "config_fields_without_behavior",
+      "summary": "Config exposes fields that no code reads (StorageConfig.backend/redis_url/backup_*, providers, notifications)",
+      "confidence": "high",
+      "suggestion": "Delete unused fields or implement them; regenerate config.example.yaml from the real structs",
+      "related_files": [
+        "crates/invest-core/src/lib.rs",
+        "cindy-plugin/ghost.json"
+      ],
+      "evidence": [
+        "StorageConfig declares backend, redis_url, backup_enabled, backup_interval_hours, backup_retention_days but Storage only uses sqlite_path.parent()",
+        "ProvidersConfig/NotificationsConfig are deserialized but never consulted"
+      ],
+      "impact_scope": "module",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "api_surface_coherence",
+      "identifier": "trait_struct_name_collision",
+      "summary": "MarketDataProviderTrait sits beside struct MarketDataProvider and InvestEngine exposes all collaborators as pub fields while sibling managers keep fields private",
+      "confidence": "medium",
+      "suggestion": "Rename the trait to QuoteSource (or MarketSource) and make InvestEngine fields private with accessor methods",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "Trait MarketDataProviderTrait + struct MarketDataProvider differ only by suffix",
+        "InvestEngine fields are pub, PortfolioManager/RiskManager/Trader keep theirs private"
+      ],
+      "impact_scope": "subsystem",
+      "fix_scope": "multi_file_refactor"
+    },
+    {
+      "dimension": "package_organization",
+      "identifier": "single_file_core",
+      "summary": "invest-core is one 4.4k-line lib.rs holding 15 domains with a flat public namespace",
+      "confidence": "high",
+      "suggestion": "Split lib.rs into domain modules (config, market, portfolio, signals, risk, trader, broker, report, storage, engine, alerts, pie) with pub(crate) internals",
+      "related_files": [
+        "crates/invest-core/src/lib.rs"
+      ],
+      "evidence": [
+        "Only `mod tests` is declared; every subsystem shares one file and namespace",
+        "90+ public types are exported from the crate root with no grouping"
+      ],
+      "impact_scope": "module",
+      "fix_scope": "single_edit"
+    }
+  ],
+  "review_quality": {
+    "batch_count": 1,
+    "dimension_coverage": 1.0,
+    "evidence_density": 4.85,
+    "high_score_missing_issue_note": 0
+  },
+  "context_updates": {
+    "cross_module_architecture": {
+      "add": [
+        {
+          "header": "Clean acyclic crate direction",
+          "description": "invest-mcp depends on invest-core and nothing depends back on the transport; the only hub is the core crate root, which is shared by design rather than by accident.",
+          "settled": true,
+          "positive": true
+        },
+        {
+          "header": "Plugin/engine boundary is the weak seam",
+          "description": "Both bridges assume an `invest` binary with an `mcp --stdio` subcommand and JSON config, while this workspace builds invest-mcp/invest-mcp-http reading YAML - the one external boundary does not match runtime.",
+          "settled": true
+        }
+      ]
+    },
+    "high_level_elegance": {
+      "add": [
+        {
+          "header": "Workspace split maps to domain roles",
+          "description": "Engine, MCP transport and Cindy integration are separate crates/directories, so each top-level unit has one explainable purpose.",
+          "settled": true,
+          "positive": true
+        },
+        {
+          "header": "Single-file core blocks domain ownership",
+          "description": "invest-core/lib.rs holds every domain behind banner comments, so change review and ownership cannot follow subsystem boundaries.",
+          "settled": true
+        }
+      ]
+    },
+    "contract_coherence": {
+      "add": [
+        {
+          "header": "Three parallel contracts for one product",
+          "description": "ghost.json, main.js and invest-mcp each define tool names, defaults and parameter types independently, and the config file format differs between the JS and Rust sides; nothing validates them against each other.",
+          "settled": true
+        }
+      ]
+    },
+    "ai_generated_debt": {
+      "add": [
+        {
+          "header": "Unmarked scaffolding presented as finished",
+          "description": "Stub providers, placeholder settings handlers and zero-filled metric structs are indistinguishable from implemented features because nothing marks them as TODO/mock.",
+          "settled": true
+        }
+      ]
+    },
+    "test_strategy": {
+      "add": [
+        {
+          "header": "Broker mock tests are the model to copy",
+          "description": "wiremock-based Trading212 tests cover parse, submit, error-body and cancel paths, showing the project can test at the HTTP boundary; the MCP and plugin layers lack the same treatment.",
+          "settled": false,
+          "positive": true
+        }
+      ]
+    }
+  },
+  "review_scope": {
+    "reviewed_files_count": 0,
+    "successful_batch_count": 1,
+    "full_sweep_included": false,
+    "total_files": 3,
+    "imported_dimensions": [
+      "abstraction_fitness",
+      "ai_generated_debt",
+      "api_surface_coherence",
+      "authorization_consistency",
+      "contract_coherence",
+      "convention_outlier",
+      "cross_module_architecture",
+      "dependency_health",
+      "design_coherence",
+      "error_consistency",
+      "high_level_elegance",
+      "incomplete_migration",
+      "initialization_coupling",
+      "logic_clarity",
+      "low_level_elegance",
+      "mid_level_elegance",
+      "naming_quality",
+      "package_organization",
+      "test_strategy",
+      "type_safety"
+    ]
+  },
+  "provenance": {
+    "kind": "blind_review_batch_import",
+    "blind": true,
+    "runner": "dry-run",
+    "run_stamp": "20261216_190557",
+    "created_at": "2026-12-16T19:21:44+00:00",
+    "batch_count": 1,
+    "batch_indexes": [
+      1
+    ],
+    "packet_path": "C:\\Users\\Randall\\Downloads\\PC_Commands\\AI\\plugins\\invest-harness-plugins\\.desloppify\\review_packet_blind.json",
+    "packet_sha256": "7143368bee85c4464a2cb0c4d6068b56e9c7b2f3dfa47dbe8219523d6fe7ac61"
+  },
+  "assessment_coverage": {
+    "scored_dimensions": [
+      "naming_quality",
+      "logic_clarity",
+      "type_safety",
+      "contract_coherence",
+      "error_consistency",
+      "abstraction_fitness",
+      "ai_generated_debt",
+      "high_level_elegance",
+      "mid_level_elegance",
+      "low_level_elegance",
+      "cross_module_architecture",
+      "initialization_coupling",
+      "convention_outlier",
+      "dependency_health",
+      "test_strategy",
+      "api_surface_coherence",
+      "authorization_consistency",
+      "incomplete_migration",
+      "package_organization",
+      "design_coherence"
+    ],
+    "selected_dimensions": [
+      "naming_quality",
+      "logic_clarity",
+      "type_safety",
+      "contract_coherence",
+      "error_consistency",
+      "abstraction_fitness",
+      "ai_generated_debt",
+      "high_level_elegance",
+      "mid_level_elegance",
+      "low_level_elegance",
+      "cross_module_architecture",
+      "initialization_coupling",
+      "convention_outlier",
+      "dependency_health",
+      "test_strategy",
+      "api_surface_coherence",
+      "authorization_consistency",
+      "incomplete_migration",
+      "package_organization",
+      "design_coherence"
+    ],
+    "imported_dimensions": [
+      "abstraction_fitness",
+      "ai_generated_debt",
+      "api_surface_coherence",
+      "authorization_consistency",
+      "contract_coherence",
+      "convention_outlier",
+      "cross_module_architecture",
+      "dependency_health",
+      "design_coherence",
+      "error_consistency",
+      "high_level_elegance",
+      "incomplete_migration",
+      "initialization_coupling",
+      "logic_clarity",
+      "low_level_elegance",
+      "mid_level_elegance",
+      "naming_quality",
+      "package_organization",
+      "test_strategy",
+      "type_safety"
+    ],
+    "missing_dimensions": []
+  }
+}
