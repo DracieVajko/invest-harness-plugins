@@ -189,6 +189,11 @@ if (channel) {
         reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
         return;
       }
+      if (msg.action === 'alerts') {
+        const result = await callWorker('invest_alerts', msg.args || {}, BUDGET.normal);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
+        return;
+      }
       if (msg.action === 'config_read') {
         const raw = await callWorkerRaw('config_read', {}, BUDGET.fast);
         const result = parseWorkerJson(raw);

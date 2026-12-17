@@ -13,14 +13,38 @@ const os = require('os');
 const fs = require('fs');
 
 // --- Minimal YAML parser/serializer for config.yaml subset ---
-// Handles: key: value, nested sections, arrays (- item), booleans, numbers, null, strings.
+// Handles: nested sections, arrays, booleans, numbers, null, quoted and plain strings.
 function parseScalar(v) {
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if (v === 'null' || v === '~') return null;
-  const n = Number(v);
-  if (!isNaN(n) && v.trim() !== '') return n;
-  return v;
+  const t = String(v).trim();
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (t === 'null' || t === '~') return null;
+  if (t === '[]') return [];
+  if (t === '{}') return {};
+  if (t.length >= 2 && t[0] === "'" && t[t.length - 1] === "'") {
+    return t.slice(1, -1).replace(/''/g, "'");
+  }
+  if (t.length >= 2 && t[0] === '"' && t[t.length - 1] === '"') {
+    try { return JSON.parse(t); } catch (_) { return t.slice(1, -1); }
+  }
+  const n = Number(t);
+  if (!isNaN(n) && t !== '') return n;
+  return t;
+}
+
+// Quote any string that would otherwise read back as a number, keyword, or
+// YAML punctuation (cron schedules contain '*', paths contain ':', etc).
+function yamlScalar(value) {
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') return String(value);
+  const s = String(value);
+  if (s === '') return "''";
+  const numeric = s.trim() !== '' && !isNaN(Number(s));
+  const keyword = ['true', 'false', 'null', '~', 'yes', 'no', 'on', 'off'].indexOf(s.toLowerCase()) !== -1;
+  const special = /[\[\]{},&*!?|>'"%@`#]|: |^[\s-]|\s$|[\n\r\t]/.test(s);
+  if (!numeric && !keyword && !special) return s;
+  return "'" + s.replace(/'/g, "''") + "'";
 }
 
 function parseYaml(text) {
@@ -49,7 +73,6 @@ function parseYaml(text) {
 
     if (entry.type === 'item') {
       // Array item: only pop contexts deeper than this indent.
-      // An item at the same indent as its array key stays in the array.
       while (stack.length > 1 && stack[stack.length - 1].indent > entry.indent) {
         stack.pop();
       }
@@ -74,23 +97,24 @@ function parseYaml(text) {
       top.obj.push(parseScalar(entry.value));
     } else {
       if (entry.value === '') {
-        // Peek at next entry with indent >= this key's indent to decide object vs array
-        let nextIsArray = false;
+        // Look ahead: a deeper block means a nested object or array; with no
+        // deeper entry the value is an empty string.
+        let nested = null;
         for (let j = e + 1; j < entries.length; j++) {
           const ne = entries[j];
-          if (ne.indent >= entry.indent) {
-            nextIsArray = ne.type === 'item';
-            break;
-          }
+          if (ne.indent > entry.indent) nested = ne.type === 'item' ? 'array' : 'object';
+          break;
         }
-        if (nextIsArray) {
+        if (nested === 'array') {
           const arr = [];
           top.obj[entry.key] = arr;
           stack.push({ obj: arr, indent: entry.indent });
-        } else {
+        } else if (nested === 'object') {
           const newObj = {};
           top.obj[entry.key] = newObj;
           stack.push({ obj: newObj, indent: entry.indent });
+        } else {
+          top.obj[entry.key] = '';
         }
       } else {
         top.obj[entry.key] = parseScalar(entry.value);
@@ -108,15 +132,23 @@ function dumpYaml(obj, indent) {
     if (value === null || value === undefined) {
       out += pad + key + ': null\n';
     } else if (Array.isArray(value)) {
-      out += pad + key + ':\n';
-      for (const item of value) {
-        out += pad + '  - ' + String(item) + '\n';
+      if (value.length === 0) {
+        out += pad + key + ': []\n';
+      } else {
+        out += pad + key + ':\n';
+        for (const item of value) {
+          out += pad + '  - ' + yamlScalar(item) + '\n';
+        }
       }
     } else if (typeof value === 'object') {
-      out += pad + key + ':\n';
-      out += dumpYaml(value, indent + 1);
+      if (Object.keys(value).length === 0) {
+        out += pad + key + ': {}\n';
+      } else {
+        out += pad + key + ':\n';
+        out += dumpYaml(value, indent + 1);
+      }
     } else {
-      out += pad + key + ': ' + String(value) + '\n';
+      out += pad + key + ': ' + yamlScalar(value) + '\n';
     }
   }
   return out;

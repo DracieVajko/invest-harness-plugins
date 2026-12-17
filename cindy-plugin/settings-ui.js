@@ -8,7 +8,7 @@
  *
  * Config flow:
  *   page  --BroadcastChannel--> main.js --cindy.node.request--> worker.cjs
- *   worker.cjs reads/writes %APPDATA%\invest-connector\config.yaml via js-yaml
+ *   worker.cjs reads/writes %APPDATA%\invest-connector\config.yaml
  */
 
 (function () {
@@ -16,25 +16,47 @@
 
   /* ---------------------------------------------------------------- tabs --- */
 
-  const tabs = document.querySelectorAll('.tab');
+  const tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+
+  function activateTab(name) {
+    tabs.forEach(function (t) {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('.tab-content').forEach(function (c) {
+      c.classList.toggle('active', c.id === 'tab-' + name);
+    });
+  }
+
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
-      tabs.forEach(function (t) { t.classList.remove('active'); });
-      document.querySelectorAll('.tab-content').forEach(function (c) {
-        c.classList.remove('active');
-      });
-      tab.classList.add('active');
-      const panel = document.getElementById('tab-' + tab.dataset.tab);
-      if (panel) panel.classList.add('active');
+      activateTab(tab.dataset.tab);
     });
   });
 
   /* -------------------------------------------------------------- feedback --- */
 
-  function notify(message) {
-    try { window.alert(message); } catch (_) { /* no dialogs in this host */ }
-    const status = document.getElementById('engineStatus');
-    if (status) status.textContent = message;
+  const toast = document.getElementById('toast');
+  const toastIcon = toast ? toast.querySelector('.toast-icon') : null;
+  const toastText = toast ? toast.querySelector('.toast-text') : null;
+  let toastTimer = null;
+
+  const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+  const ICON_ERR = '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v7"/><path d="M12 17h.01"/></svg>';
+
+  function notify(message, kind) {
+    if (!toast) return;
+    const variant = kind === 'error' ? 'error' : 'ok';
+    toast.dataset.kind = variant;
+    if (toastIcon) toastIcon.innerHTML = variant === 'error' ? ICON_ERR : ICON_OK;
+    if (toastText) toastText.textContent = message;
+    toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toast.classList.remove('show');
+      toastTimer = null;
+    }, 2800);
   }
 
   /* --------------------------------------------------------------- bridge --- */
@@ -123,14 +145,12 @@
 
   /* -------------------------------------------------------------- helpers --- */
 
-  // Get a nested value from an object using a dot-separated path.
   function getByPath(obj, path) {
     return path.split('.').reduce(function (o, k) {
       return (o && o[k] !== undefined) ? o[k] : undefined;
     }, obj);
   }
 
-  // Set a nested value on an object using a dot-separated path.
   function setByPath(obj, path, value) {
     const keys = path.split('.');
     let o = obj;
@@ -143,7 +163,6 @@
     o[keys[keys.length - 1]] = value;
   }
 
-  // Deep-merge source into target (target wins for conflicts).
   function deepMerge(target, source) {
     for (const key of Object.keys(source)) {
       if (
@@ -162,93 +181,287 @@
     return target;
   }
 
+  function el(id) { return document.getElementById(id); }
+
   function val(id) {
-    const el = document.getElementById(id);
-    return el ? el.value : '';
+    const node = el(id);
+    return node ? node.value : '';
   }
 
   function checked(id) {
-    const el = document.getElementById(id);
-    return el ? el.checked : false;
+    const node = el(id);
+    return node ? node.checked : false;
   }
 
   function setVal(id, value) {
-    const el = document.getElementById(id);
-    if (el && value !== undefined && value !== null) {
-      el.value = value;
-    }
+    const node = el(id);
+    if (!node || value === undefined || value === null) return;
+    // A corrupted structured value must not blank the field or render as
+    // "[object Object]": leave the HTML default in place.
+    if (typeof value === 'object') return;
+    node.value = value;
   }
 
   function setChecked(id, value) {
-    const el = document.getElementById(id);
-    if (el) el.checked = !!value;
+    const node = el(id);
+    if (!node || value === undefined || value === null) return;
+    node.checked = !!value;
+  }
+
+  // List values are stored as arrays; tolerate a plain string or a corrupted
+  // value by falling back to an empty field.
+  function setList(id, value) {
+    if (Array.isArray(value)) setVal(id, value.join(', '));
+    else if (typeof value === 'string') setVal(id, value);
   }
 
   // Masked password field: if the user cleared it (empty), don't overwrite.
   function passwordVal(id, currentValue) {
-    const el = document.getElementById(id);
-    if (!el) return undefined;
-    const v = el.value.trim();
+    const node = el(id);
+    if (!node) return undefined;
+    const v = node.value.trim();
     return v ? v : currentValue;
+  }
+
+  function numberOr(id, fallback) {
+    const raw = val(id);
+    const n = parseFloat(raw);
+    return isNaN(n) ? fallback : n;
+  }
+
+  function intOr(id, fallback) {
+    const raw = val(id);
+    const n = parseInt(raw, 10);
+    return isNaN(n) ? fallback : n;
+  }
+
+  function commaList(id) {
+    return val(id).split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
+  }
+
+  /* -------------------------------------------------------------- defaults --- */
+
+  // Captured from the HTML before the saved config overwrites the fields.
+  const DEFAULT_STATE = {};
+  document.querySelectorAll('input[id], select[id], textarea[id]').forEach(function (node) {
+    DEFAULT_STATE[node.id] = node.type === 'checkbox' ? node.checked : node.value;
+  });
+
+  /* ---------------------------------------------------------- broker fields --- */
+
+  const BROKERS = ['trading212', 'alpaca', 'ibkr'];
+
+  function toggleBroker(broker, enabled) {
+    const fields = el(broker + 'Fields');
+    if (fields) fields.style.display = enabled ? 'block' : 'none';
+    const toggle = el(broker + 'Enabled');
+    if (toggle) toggle.checked = enabled;
+  }
+
+  BROKERS.forEach(function (broker) {
+    const toggle = el(broker + 'Enabled');
+    if (toggle) {
+      toggle.addEventListener('change', function () {
+        toggleBroker(broker, toggle.checked);
+      });
+    }
+  });
+
+  // Trading212 demo keys only work against the demo host; keep the base URL in
+  // step when the demo switch is flipped.
+  const T212_LIVE = 'https://live.trading212.com/api/v0';
+  const T212_DEMO = 'https://demo.trading212.com/api/v0';
+  const t212Demo = el('trading212Demo');
+  if (t212Demo) {
+    t212Demo.addEventListener('change', function () {
+      const url = el('trading212BaseUrl');
+      if (!url) return;
+      const current = url.value.trim().replace(/\/+$/, '');
+      if (t212Demo.checked && current === T212_LIVE) url.value = T212_DEMO;
+      if (!t212Demo.checked && current === T212_DEMO) url.value = T212_LIVE;
+    });
+  }
+
+  /* ----------------------------------------------------------- alert summary --- */
+
+  function updateAlertSummary() {
+    const tp = numberOr('defaultTakeProfit', 500);
+    const sl = numberOr('defaultStopLoss', -100);
+    const trail = numberOr('trailingStop', 5);
+    const interval = intOr('alertInterval', 15);
+    setText('ruleTp', (tp >= 0 ? '+' : '') + tp);
+    setText('ruleSl', String(sl));
+    setText('ruleTrail', String(trail));
+    setText('ruleInterval', String(interval));
+  }
+
+  function setText(id, text) {
+    const node = el(id);
+    if (node) node.textContent = text;
+  }
+
+  ['defaultTakeProfit', 'defaultStopLoss', 'trailingStop', 'alertInterval'].forEach(function (id) {
+    const node = el(id);
+    if (node) node.addEventListener('input', updateAlertSummary);
+  });
+
+  /* ----------------------------------------------------------- position alerts --- */
+
+  let alertBusy = false;
+
+  function cleanRuleDetail(part) {
+    return part
+      .replace(/Some\(([^)]*)\)/g, '$1')
+      .replace(/None%/g, 'off')
+      .replace(/None$/, 'off');
+  }
+
+  function renderAlerts(text) {
+    const host = el('positionAlerts');
+    if (!host) return;
+    host.textContent = '';
+
+    const body = String(text || '').trim();
+    const lines = body && !/^no alert rules/i.test(body)
+      ? body.split('\n').map(function (l) { return l.trim(); }).filter(Boolean)
+      : [];
+
+    if (!lines.length) {
+      const empty = document.createElement('p');
+      empty.className = 'alert-empty';
+      empty.textContent = 'No position alerts yet. Add a symbol below to attach the defaults above.';
+      host.appendChild(empty);
+      return;
+    }
+
+    lines.forEach(function (line) {
+      const parts = line.split('|').map(function (p) { return p.trim(); });
+      const symbol = parts[0] || '?';
+      const details = parts.slice(1, 4).map(cleanRuleDetail).join(' · ');
+
+      const row = document.createElement('div');
+      row.className = 'alert-row';
+
+      const main = document.createElement('div');
+      main.className = 'alert-main';
+      const sym = document.createElement('span');
+      sym.className = 'alert-symbol';
+      sym.textContent = symbol;
+      main.appendChild(sym);
+      if (details) {
+        const det = document.createElement('span');
+        det.className = 'alert-details';
+        det.textContent = details;
+        main.appendChild(det);
+      }
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn btn-danger';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove alert for ' + symbol);
+      remove.addEventListener('click', function () { removeAlert(symbol); });
+
+      row.appendChild(main);
+      row.appendChild(remove);
+      host.appendChild(row);
+    });
+  }
+
+  async function loadAlerts() {
+    if (alertBusy) return;
+    alertBusy = true;
+    try {
+      const text = await connector.invest_alerts({ action: 'list' });
+      renderAlerts(text);
+    } catch (e) {
+      renderAlerts('');
+      const host = el('positionAlerts');
+      if (host && host.firstChild) host.firstChild.textContent =
+        'Could not load position alerts: ' + e.message;
+    } finally {
+      alertBusy = false;
+    }
+  }
+
+  async function removeAlert(symbol) {
+    try {
+      const text = await connector.invest_alerts({ action: 'remove', symbol: symbol });
+      notify(String(text || ('Removed alert for ' + symbol)));
+      await loadAlerts();
+    } catch (e) {
+      notify('Remove failed: ' + e.message, 'error');
+    }
+  }
+
+  const alertForm = el('alertForm');
+  if (alertForm) {
+    alertForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      const symbol = val('alertSymbol').trim().toUpperCase();
+      if (!symbol) {
+        notify('Enter a symbol first, e.g. AAPL.', 'error');
+        return;
+      }
+      try {
+        const text = await connector.invest_alerts({
+          action: 'set',
+          symbol: symbol,
+          take_profit: val('defaultTakeProfit') || '500',
+          stop_loss: val('defaultStopLoss') || '-100',
+          trailing_stop: val('trailingStop') || undefined,
+        });
+        setVal('alertSymbol', '');
+        notify(String(text || ('Alert added for ' + symbol)));
+        await loadAlerts();
+      } catch (e) {
+        notify('Add failed: ' + e.message, 'error');
+      }
+    });
   }
 
   /* -------------------------------------------------------------- load ----- */
 
-  async function loadSettings() {
-    let config;
-    try {
-      config = await connector.config_read();
-    } catch (e) {
-      notify('Could not read config: ' + e.message);
-      return;
-    }
-
+  function renderSettings(config) {
     // --- General ---
     setVal('dataDir', getByPath(config, 'general.data_dir'));
     setVal('logLevel', getByPath(config, 'general.log_level'));
     setVal('timezone', getByPath(config, 'general.timezone'));
 
     // --- Brokers ---
-    ['trading212', 'alpaca', 'ibkr'].forEach(function (b) {
+    BROKERS.forEach(function (b) {
       setChecked(b + 'Enabled', getByPath(config, 'broker.' + b + '.enabled'));
-      setVal(b + 'ApiKey', getByPath(config, 'broker.' + b + '.api_key') || '');
-      setVal(b + 'ApiSecret', getByPath(config, 'broker.' + b + '.api_secret') || '');
-      setVal(b + 'BaseUrl', getByPath(config, 'broker.' + b + '.base_url') || '');
+      setVal(b + 'ApiKey', getByPath(config, 'broker.' + b + '.api_key'));
+      setVal(b + 'ApiSecret', getByPath(config, 'broker.' + b + '.api_secret'));
+      setVal(b + 'BaseUrl', getByPath(config, 'broker.' + b + '.base_url'));
       setChecked(b + 'Demo', getByPath(config, 'broker.' + b + '.demo'));
       setChecked(b + 'Paper', getByPath(config, 'broker.' + b + '.paper'));
+      toggleBroker(b, checked(b + 'Enabled'));
     });
-    setVal('ibkrHost', getByPath(config, 'broker.ibkr.host') || '127.0.0.1');
-    setVal('ibkrPort', getByPath(config, 'broker.ibkr.port') || 4002);
-    setVal('ibkrClientId', getByPath(config, 'broker.ibkr.client_id') || 1);
+    setVal('ibkrHost', getByPath(config, 'broker.ibkr.host'));
+    setVal('ibkrPort', getByPath(config, 'broker.ibkr.port'));
+    setVal('ibkrClientId', getByPath(config, 'broker.ibkr.client_id'));
     setChecked('ibkrReadonly', getByPath(config, 'broker.ibkr.readonly'));
-
-    // Show/hide broker fields based on toggles.
-    ['trading212', 'alpaca', 'ibkr'].forEach(function (b) {
-      const toggle = document.getElementById(b + 'Enabled');
-      const fields = document.getElementById(b + 'Fields');
-      if (toggle && fields) {
-        fields.style.display = toggle.checked ? 'block' : 'none';
-      }
-    });
 
     // --- Alerts ---
     setVal('defaultTakeProfit', getByPath(config, 'alerts.default_take_profit'));
     setVal('defaultStopLoss', getByPath(config, 'alerts.default_stop_loss'));
     setVal('alertInterval', getByPath(config, 'alerts.check_interval_minutes'));
     setVal('trailingStop', getByPath(config, 'risk.trailing_stop_pct'));
+    updateAlertSummary();
 
     // --- News ---
     setVal('newsHours', getByPath(config, 'news.lookahead_hours'));
     setChecked('newsYahoo', getByPath(config, 'news.enabled_yahoo'));
     setChecked('newsAlphaVantage', getByPath(config, 'news.enabled_alpha_vantage'));
     setChecked('newsFinnhub', getByPath(config, 'news.enabled_finnhub'));
-    setVal('newsSymbols', getByPath(config, 'news.track_symbols') || '');
+    setList('newsSymbols', getByPath(config, 'news.track_symbols'));
 
     // --- Pie ---
     setVal('defaultRiskProfile', getByPath(config, 'pie_builder.default_risk_profile'));
     setVal('maxStocks', getByPath(config, 'pie_builder.max_stocks'));
-    setVal('preferredSectors', getByPath(config, 'pie_builder.preferred_sectors') || '');
-    setVal('excludedSymbols', getByPath(config, 'pie_builder.excluded_symbols') || '');
+    setList('preferredSectors', getByPath(config, 'pie_builder.preferred_sectors'));
+    setList('excludedSymbols', getByPath(config, 'pie_builder.excluded_symbols'));
 
     // --- Advanced ---
     setVal('primaryProvider', getByPath(config, 'market_data.primary_provider'));
@@ -267,7 +480,28 @@
     setVal('minOrderValue', getByPath(config, 'trading.min_order_value'));
     setVal('slippageBps', getByPath(config, 'trading.slippage_tolerance_bps'));
     setChecked('multiRun', getByPath(config, 'reporting.multi_run_per_day'));
-    setVal('runSchedule', getByPath(config, 'reporting.run_schedule') || '');
+    setVal('runSchedule', getByPath(config, 'reporting.run_schedule'));
+
+    // Keep the shown Trading212 base URL aligned with the demo switch.
+    if (t212Demo) {
+      const url = el('trading212BaseUrl');
+      if (url) {
+        const current = url.value.trim().replace(/\/+$/, '');
+        if (t212Demo.checked && current === T212_LIVE) url.value = T212_DEMO;
+        if (!t212Demo.checked && current === T212_DEMO) url.value = T212_LIVE;
+      }
+    }
+  }
+
+  async function loadSettings() {
+    let config;
+    try {
+      config = await connector.config_read();
+    } catch (e) {
+      notify('Could not read config: ' + e.message, 'error');
+      return;
+    }
+    renderSettings(config);
   }
 
   /* -------------------------------------------------------------- save ----- */
@@ -281,58 +515,69 @@
     setByPath(cfg, 'general.timezone', val('timezone'));
 
     // --- Brokers ---
-    ['trading212', 'alpaca', 'ibkr'].forEach(function (b) {
+    // Only fields that belong to each broker's engine schema are written.
+    const fieldMap = {
+      trading212: { enabled: true, api_key: true, api_secret: true, base_url: true, demo: true, timeout_seconds: true },
+      alpaca: { enabled: true, api_key: true, api_secret: true, base_url: true, paper: true },
+      ibkr: { enabled: true, host: true, port: true, client_id: true, readonly: true },
+    };
+    BROKERS.forEach(function (b) {
       const prefix = 'broker.' + b + '.';
-      setByPath(cfg, prefix + 'enabled', checked(b + 'Enabled'));
-      setByPath(cfg, prefix + 'api_key', passwordVal(b + 'ApiKey', getByPath(existing, prefix + 'api_key')));
-      setByPath(cfg, prefix + 'api_secret', passwordVal(b + 'ApiSecret', getByPath(existing, prefix + 'api_secret')));
-      setByPath(cfg, prefix + 'base_url', val(b + 'BaseUrl'));
-      setByPath(cfg, prefix + 'demo', checked(b + 'Demo'));
-      setByPath(cfg, prefix + 'paper', checked(b + 'Paper'));
+      const allowed = fieldMap[b];
+      if (allowed.enabled) setByPath(cfg, prefix + 'enabled', checked(b + 'Enabled'));
+      if (allowed.api_key) setByPath(cfg, prefix + 'api_key', passwordVal(b + 'ApiKey', getByPath(existing, prefix + 'api_key')));
+      if (allowed.api_secret) setByPath(cfg, prefix + 'api_secret', passwordVal(b + 'ApiSecret', getByPath(existing, prefix + 'api_secret')));
+      if (allowed.base_url) setByPath(cfg, prefix + 'base_url', val(b + 'BaseUrl'));
+      if (allowed.demo) setByPath(cfg, prefix + 'demo', checked(b + 'Demo'));
+      if (allowed.paper) setByPath(cfg, prefix + 'paper', checked(b + 'Paper'));
+      // Drop fields from the schema that this broker does not have.
+      if (cfg.broker && cfg.broker[b]) {
+        Object.keys(cfg.broker[b]).forEach(function (k) {
+          if (!allowed[k]) delete cfg.broker[b][k];
+        });
+      }
     });
+    setByPath(cfg, 'broker.default', getByPath(existing, 'broker.default') || 'trading212');
     setByPath(cfg, 'broker.ibkr.host', val('ibkrHost'));
-    setByPath(cfg, 'broker.ibkr.port', parseInt(val('ibkrPort')) || 4002);
-    setByPath(cfg, 'broker.ibkr.client_id', parseInt(val('ibkrClientId')) || 1);
+    setByPath(cfg, 'broker.ibkr.port', intOr('ibkrPort', 4002));
+    setByPath(cfg, 'broker.ibkr.client_id', intOr('ibkrClientId', 1));
     setByPath(cfg, 'broker.ibkr.readonly', checked('ibkrReadonly'));
 
     // --- Alerts ---
-    setByPath(cfg, 'alerts.default_take_profit', parseFloat(val('defaultTakeProfit')) || 0);
-    setByPath(cfg, 'alerts.default_stop_loss', parseFloat(val('defaultStopLoss')) || 0);
-    setByPath(cfg, 'alerts.check_interval_minutes', parseInt(val('alertInterval')) || 15);
-    setByPath(cfg, 'risk.trailing_stop_pct', parseFloat(val('trailingStop')) || 0);
+    setByPath(cfg, 'alerts.default_take_profit', numberOr('defaultTakeProfit', 500));
+    setByPath(cfg, 'alerts.default_stop_loss', numberOr('defaultStopLoss', -100));
+    setByPath(cfg, 'alerts.check_interval_minutes', intOr('alertInterval', 15));
+    setByPath(cfg, 'risk.trailing_stop_pct', numberOr('trailingStop', 5));
 
     // --- News ---
-    setByPath(cfg, 'news.lookahead_hours', parseInt(val('newsHours')) || 28);
+    setByPath(cfg, 'news.lookahead_hours', intOr('newsHours', 28));
     setByPath(cfg, 'news.enabled_yahoo', checked('newsYahoo'));
     setByPath(cfg, 'news.enabled_alpha_vantage', checked('newsAlphaVantage'));
     setByPath(cfg, 'news.enabled_finnhub', checked('newsFinnhub'));
-    const syms = val('newsSymbols').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-    setByPath(cfg, 'news.track_symbols', syms);
+    setByPath(cfg, 'news.track_symbols', commaList('newsSymbols'));
 
     // --- Pie ---
     setByPath(cfg, 'pie_builder.default_risk_profile', val('defaultRiskProfile'));
-    setByPath(cfg, 'pie_builder.max_stocks', parseInt(val('maxStocks')) || 20);
-    const sectors = val('preferredSectors').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-    setByPath(cfg, 'pie_builder.preferred_sectors', sectors);
-    const excluded = val('excludedSymbols').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-    setByPath(cfg, 'pie_builder.excluded_symbols', excluded);
+    setByPath(cfg, 'pie_builder.max_stocks', intOr('maxStocks', 20));
+    setByPath(cfg, 'pie_builder.preferred_sectors', commaList('preferredSectors'));
+    setByPath(cfg, 'pie_builder.excluded_symbols', commaList('excludedSymbols'));
 
     // --- Advanced ---
     setByPath(cfg, 'market_data.primary_provider', val('primaryProvider'));
-    setByPath(cfg, 'market_data.cache_ttl_seconds', parseInt(val('cacheTtl')) || 300);
-    setByPath(cfg, 'signals.lookback_days', parseInt(val('lookbackDays')) || 252);
-    setByPath(cfg, 'signals.min_signal_strength', parseFloat(val('minSignalStrength')) || 0.3);
+    setByPath(cfg, 'market_data.cache_ttl_seconds', intOr('cacheTtl', 300));
+    setByPath(cfg, 'signals.lookback_days', intOr('lookbackDays', 252));
+    setByPath(cfg, 'signals.min_signal_strength', numberOr('minSignalStrength', 0.3));
     setByPath(cfg, 'signals.enable_technical', checked('enableTechnical'));
     setByPath(cfg, 'signals.enable_fundamental', checked('enableFundamental'));
     setByPath(cfg, 'signals.enable_sentiment', checked('enableSentiment'));
     setByPath(cfg, 'signals.enable_ml', checked('enableML'));
-    setByPath(cfg, 'risk.max_position_pct', parseFloat(val('maxPositionPct')) || 0);
-    setByPath(cfg, 'risk.max_sector_pct', parseFloat(val('maxSectorPct')) || 0);
-    setByPath(cfg, 'risk.stop_loss_pct', parseFloat(val('stopLossPct')) || 0);
-    setByPath(cfg, 'risk.max_daily_trades', parseInt(val('maxDailyTrades')) || 10);
+    setByPath(cfg, 'risk.max_position_pct', numberOr('maxPositionPct', 10));
+    setByPath(cfg, 'risk.max_sector_pct', numberOr('maxSectorPct', 25));
+    setByPath(cfg, 'risk.stop_loss_pct', numberOr('stopLossPct', 8));
+    setByPath(cfg, 'risk.max_daily_trades', intOr('maxDailyTrades', 10));
     setByPath(cfg, 'trading.paper_trading', checked('paperTrading'));
-    setByPath(cfg, 'trading.min_order_value', parseFloat(val('minOrderValue')) || 0);
-    setByPath(cfg, 'trading.slippage_tolerance_bps', parseInt(val('slippageBps')) || 0);
+    setByPath(cfg, 'trading.min_order_value', numberOr('minOrderValue', 10));
+    setByPath(cfg, 'trading.slippage_tolerance_bps', intOr('slippageBps', 10));
     setByPath(cfg, 'reporting.multi_run_per_day', checked('multiRun'));
     setByPath(cfg, 'reporting.run_schedule', val('runSchedule'));
 
@@ -344,165 +589,117 @@
     try {
       existing = await connector.config_read();
     } catch (e) {
-      notify('Could not read current config: ' + e.message);
+      notify('Could not read current config: ' + e.message, 'error');
       return;
     }
     const next = gatherConfig(existing);
     try {
       await connector.config_write(next);
-      notify('Settings saved to config.yaml.');
+      notify('Saved to config.yaml.');
     } catch (e) {
-      notify('Save failed: ' + e.message);
+      notify('Save failed: ' + e.message, 'error');
     }
   }
 
   /* ------------------------------------------------------------- handlers --- */
 
   async function checkStatus() {
-    const status = document.getElementById('engineStatus');
+    const status = el('engineStatus');
     try {
       const result = await connector.invest_status();
       if (status) {
         status.className = 'status ok';
-        status.textContent = '✅ Engine connected: ' + (result.status || 'ok');
+        status.textContent = 'Engine connected';
       }
+      return result;
     } catch (e) {
       if (status) {
         status.className = 'status error';
-        status.textContent = '❌ Engine not connected: ' + e.message;
+        status.textContent = 'Engine not reachable: ' + e.message;
       }
+      return null;
     }
-  }
-
-  function initConfig() {
-    notify('Initialize / Re-configure is not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI.');
-  }
-
-  function generateKeys() {
-    notify('Generate API Keys is not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI.');
   }
 
   async function testConnection() {
+    const detail = el('engineDetail');
     try {
-      notify('Engine health:\n\n' + (await connector.invest_health()));
+      const health = await connector.invest_health();
+      if (detail) {
+        detail.hidden = false;
+        detail.textContent = String(health || '');
+      }
+      const status = el('engineStatus');
+      if (status) {
+        status.className = 'status ok';
+        status.textContent = 'Engine connected';
+      }
+      notify('Engine is reachable.');
     } catch (e) {
-      notify('Health check failed: ' + e.message);
-    }
-  }
-
-  async function saveBrokers() {
-    let existing;
-    try {
-      existing = await connector.config_read();
-    } catch (e) {
-      notify('Could not read config: ' + e.message);
-      return;
-    }
-    const next = gatherConfig(existing);
-    try {
-      await connector.config_write(next);
-      notify('Broker settings saved to config.yaml.');
-    } catch (e) {
-      notify('Save failed: ' + e.message);
+      if (detail) {
+        detail.hidden = false;
+        detail.textContent = e.message;
+      }
+      notify('Health check failed: ' + e.message, 'error');
     }
   }
 
   async function testAllBrokers() {
     const lines = [];
-    for (const broker of ['trading212', 'alpaca', 'ibkr']) {
-      const toggle = document.getElementById(broker + 'Enabled');
+    let failed = 0;
+    for (const broker of BROKERS) {
+      const toggle = el(broker + 'Enabled');
       if (!toggle || !toggle.checked) continue;
       try {
         lines.push(broker + ': ' + (await connector.invest_broker_sync({ broker: broker })));
       } catch (e) {
-        lines.push(broker + ': failed - ' + e.message);
+        failed += 1;
+        lines.push(broker + ': failed — ' + e.message);
       }
     }
-    notify(lines.length ? lines.join('\n\n') : 'No broker is enabled.');
+    const out = el('brokerTestOutput');
+    if (out) {
+      out.hidden = false;
+      out.textContent = lines.length ? lines.join('\n') : 'No broker is enabled.';
+    }
+    if (!lines.length) notify('Enable at least one broker to test it.', 'error');
+    else if (failed) notify('Broker check found ' + failed + ' problem' + (failed > 1 ? 's' : '') + '.', 'error');
+    else notify('Broker check finished.');
   }
 
-  function addAccount() {
-    notify('Multiple accounts per broker are not supported yet.');
-  }
-
-  function toggleBroker(broker, enabled) {
-    const fields = document.getElementById(broker + 'Fields');
-    if (fields) fields.style.display = enabled ? 'block' : 'none';
-    const toggle = document.getElementById(broker + 'Enabled');
-    if (toggle) toggle.checked = enabled;
-  }
-
-  ['trading212', 'alpaca', 'ibkr'].forEach(function (broker) {
-    const toggle = document.getElementById(broker + 'Enabled');
-    if (toggle) {
-      toggle.addEventListener('change', function () {
-        toggleBroker(broker, toggle.checked);
-      });
-    }
-  });
-
-  async function addPositionAlert() {
-    let symbol = '';
-    try {
-      symbol = (window.prompt('Symbol for the alert (e.g. AAPL)') || '').trim().toUpperCase();
-    } catch (_) {
-      symbol = '';
-    }
-    if (!symbol) {
-      notify('Enter a symbol to add an alert.');
-      return;
-    }
-    const tp = (document.getElementById('defaultTakeProfit') || {}).value || '500';
-    const sl = (document.getElementById('defaultStopLoss') || {}).value || '-100';
-    const trailing = (document.getElementById('trailingStop') || {}).value;
-    try {
-      const result = await connector.invest_alerts({
-        action: 'set',
-        symbol: symbol,
-        take_profit: tp,
-        stop_loss: sl,
-        trailing_stop: trailing || undefined,
-      });
-      notify(String(result));
-    } catch (e) {
-      notify('Alert failed: ' + e.message);
-    }
-  }
-
-  function saveAdvanced() {
-    saveAll();
-  }
-
-  function resetAdvanced() {
-    let confirmed = false;
-    try { confirmed = window.confirm('Reset all advanced settings to defaults?'); } catch (_) { confirmed = false; }
-    if (confirmed) {
-      // Reload page to restore defaults.
-      window.location.reload();
-    }
+  function resetToDefaults() {
+    Object.keys(DEFAULT_STATE).forEach(function (id) {
+      const node = el(id);
+      if (!node) return;
+      if (node.type === 'checkbox') node.checked = DEFAULT_STATE[id];
+      else node.value = DEFAULT_STATE[id];
+    });
+    BROKERS.forEach(function (b) { toggleBroker(b, checked(b + 'Enabled')); });
+    updateAlertSummary();
+    notify('Defaults restored. Save to keep them.');
   }
 
   /* -------------------------------------------------------------- bindings --- */
 
   const bindings = {
-    'btn-init-config': initConfig,
-    'btn-generate-keys': generateKeys,
     'btn-test-connection': testConnection,
     'btn-refresh-status': checkStatus,
-    'btn-save-brokers': saveBrokers,
     'btn-test-brokers': testAllBrokers,
-    'btn-add-account': addAccount,
-    'btn-add-alert': addPositionAlert,
-    'btn-save-advanced': saveAdvanced,
-    'btn-reset-advanced': resetAdvanced,
+    'btn-reset-advanced': resetToDefaults,
   };
 
+  ['btn-save-general', 'btn-save-brokers', 'btn-save-alerts', 'btn-save-news', 'btn-save-pie', 'btn-save-advanced']
+    .forEach(function (id) { bindings[id] = saveAll; });
+
   Object.keys(bindings).forEach(function (id) {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener('click', bindings[id]);
+    const node = el(id);
+    if (node) node.addEventListener('click', bindings[id]);
   });
 
   /* ------------------------------------------------------------ first load --- */
 
+  updateAlertSummary();
   loadSettings();
+  checkStatus();
+  loadAlerts();
 })();
