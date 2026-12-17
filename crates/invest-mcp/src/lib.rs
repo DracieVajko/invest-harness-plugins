@@ -307,18 +307,21 @@ impl McpServer {
                 let mut total = 0usize;
                 let mut checked = 0usize;
                 let mut failures = 0usize;
+                let mut first_success = true;
                 for name in names {
                     checked += 1;
-                    match self.engine.broker_manager.sync_broker(&name).await {
-                        Ok(positions) => {
-                            total += positions.len();
-                            out.push_str(&format!("\n[{}] {} positions", name, positions.len()));
-                            for (sym, pos) in &positions {
-                                out.push_str(&format!(
-                                    "\n  {}: {} @ ${:.2} = ${:.2}",
-                                    sym, pos.quantity, pos.current_price, pos.market_value
-                                ));
-                            }
+                    match self
+                        .engine
+                        .sync_broker_into_portfolio(&name, first_success)
+                        .await
+                    {
+                        Ok((count, cash)) => {
+                            first_success = false;
+                            total += count;
+                            out.push_str(&format!(
+                                "\n[{}] {} positions, cash ${:.2}",
+                                name, count, cash
+                            ));
                         }
                         Err(e) if broker == "all" => {
                             failures += 1;
@@ -329,10 +332,7 @@ impl McpServer {
                 }
                 Ok(format!(
                     "Synced {} positions from {} broker(s), {} failed:{}",
-                    total,
-                    checked,
-                    failures,
-                    out
+                    total, checked, failures, out
                 ))
             }
             "build_pie" => {
