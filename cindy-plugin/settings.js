@@ -369,4 +369,4 @@ class FileKeyring {
 }
 
 // Export for use in main.js
-module.exports = { InvestSettings, FileKeyring };
+module.exports = { InvestSettings, FileKeyring, WindowsCredentialManager, MacOSKeychain, LinuxSecretService };

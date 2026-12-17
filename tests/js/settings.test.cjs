@@ -6,27 +6,59 @@ const cp = require('child_process');
 
 // Intercept the keyring helper *before* settings.js requires it.
 let captured = null;
+let stdinData = '';
 cp.execFile = (cmd, args, cb) => {
   captured = { cmd, args };
+  stdinData = '';
   cb(null);
+  return { stdin: { write: (chunk) => { stdinData += chunk; }, end: () => {} } };
 };
 
-const { InvestSettings } = require('../../cindy-plugin/settings.js');
+const {
+  InvestSettings,
+  WindowsCredentialManager,
+  MacOSKeychain,
+  LinuxSecretService,
+} = require('../../cindy-plugin/settings.js');
 
-test('broker keys are passed to the keyring as argv, never a shell string', async () => {
-  const settings = new InvestSettings();
-  const evil = 'p@ss & calc.exe "quoted" | rm -rf ~';
-  await settings.setBrokerKey('trading212', 'api_key', evil);
+// A payload full of shell metacharacters: it must always reach the keyring
+// helper intact and never be interpreted by a shell.
+const EVIL = 'p@ss & calc.exe "quoted" | rm -rf ~';
 
+test('windows backend: password is one argv element, never a shell string', async () => {
+  await new WindowsCredentialManager().setPassword('svc', 'acct', EVIL);
   assert.ok(captured, 'keyring command was invoked');
   assert.strictEqual(captured.cmd, 'cmdkey');
   assert.ok(Array.isArray(captured.args), 'arguments are an argv array');
   assert.ok(
-    captured.args.some((a) => a.includes(evil)),
+    captured.args.some((a) => a.includes(EVIL)),
     'the password travels as one argv element, intact'
   );
-  // The password must not be split into extra arguments by shell metacharacters.
+  // /add:svc /user:acct /pass:<password> - metacharacters must not split it.
   assert.strictEqual(captured.args.length, 3);
+});
+
+test('macos backend: password is one argv element, never a shell string', async () => {
+  await new MacOSKeychain().setPassword('svc', 'acct', EVIL);
+  assert.ok(captured, 'keyring command was invoked');
+  assert.strictEqual(captured.cmd, 'security');
+  assert.ok(Array.isArray(captured.args), 'arguments are an argv array');
+  assert.ok(
+    captured.args.includes(EVIL),
+    'the password is exactly one argv element'
+  );
+});
+
+test('linux backend: password goes over stdin, never argv', async () => {
+  await new LinuxSecretService().setPassword('svc', 'acct', EVIL);
+  assert.ok(captured, 'keyring command was invoked');
+  assert.strictEqual(captured.cmd, 'secret-tool');
+  assert.ok(Array.isArray(captured.args), 'arguments are an argv array');
+  assert.ok(
+    !captured.args.some((a) => a.includes(EVIL)),
+    'the password never appears in argv'
+  );
+  assert.strictEqual(stdinData, EVIL, 'the password is written to stdin intact');
 });
 
 test('config defaults are complete and valid', () => {

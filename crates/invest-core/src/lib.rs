@@ -482,7 +482,12 @@ impl PortfolioState {
         self.invested = self.positions.values().map(|p| p.market_value).sum();
         self.total_value = self.cash + self.invested;
         self.unrealized_pnl = self.positions.values().map(|p| p.unrealized_pnl).sum();
-        self.realized_pnl = self.positions.values().map(|p| p.realized_pnl).sum::<Decimal>() + self.realized_pnl_carry;
+        self.realized_pnl = self
+            .positions
+            .values()
+            .map(|p| p.realized_pnl)
+            .sum::<Decimal>()
+            + self.realized_pnl_carry;
         self.sector_allocation.clear();
         for p in self.positions.values() {
             if let Some(s) = &p.sector {
@@ -3717,9 +3722,11 @@ impl AlertStore {
         let mut rules = self.rules.write().await;
         rules.insert(rule.symbol.clone(), rule);
         match serde_json::to_string_pretty(&*rules) {
-            Ok(text) => if let Err(e) = std::fs::write(&self.path, text) {
-                tracing::warn!(path = %self.path.display(), error = %e, "alert rule was not persisted");
-            },
+            Ok(text) => {
+                if let Err(e) = std::fs::write(&self.path, text) {
+                    tracing::warn!(path = %self.path.display(), error = %e, "alert rule was not persisted");
+                }
+            }
             Err(e) => tracing::warn!(error = %e, "alert rules could not be serialized"),
         }
     }
@@ -3978,7 +3985,6 @@ pub struct NewsItem {
     pub link: String,
     pub published_at: DateTime<Utc>,
 }
-
 
 // ==================== TESTS ====================
 

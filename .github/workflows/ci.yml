@@ -74,7 +74,24 @@ jobs:
         run: |
           cargo install cargo-audit --locked
           cargo audit
-      - name: Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+      - name: Gitleaks (range-aware)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          version=8.30.1
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz" | tar -xz gitleaks
+          base="${BEFORE_SHA:-}"
+          if [ -n "${PR_BASE_SHA:-}" ]; then
+            base="${PR_BASE_SHA}"
+          fi
+          zero=0000000000000000000000000000000000000000
+          if [ -z "$base" ] || [ "$base" = "$zero" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "No usable base commit (initial push, force-push or missing object): scanning the checked-out tree only."
+            ./gitleaks dir . --no-banner --redact
+          else
+            echo "Scanning ${base}..${AFTER_SHA}"
+            ./gitleaks git --log-opts="${base}..${AFTER_SHA}" --no-banner --redact
+          fi
