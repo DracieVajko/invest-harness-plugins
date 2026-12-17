@@ -287,11 +287,25 @@
               "html"
             ],
             "default": "markdown"
-          }
-        }
-      }
-    }
-  ],
+          }   
+        }   
+      }   
+    },   
+    {   
+      "name": "config_read",   
+      "description": "Read the plugin configuration (internal, used by settings page).",   
+      "parameters": { "type": "object", "properties": {} }   
+    },   
+    {   
+      "name": "config_write",   
+      "description": "Write the plugin configuration (internal, used by settings page).",   
+      "parameters": {   
+        "type": "object",   
+        "properties": {},   
+        "additionalProperties": true   
+      }   
+    }   
+  ],   
   "setup": {
     "requires": []
   },

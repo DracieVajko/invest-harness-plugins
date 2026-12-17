@@ -34,6 +34,8 @@ const TOOLS = {
   invest_build_pie: BUDGET.slow,
   invest_alerts: BUDGET.normal,
   invest_analyze: BUDGET.slow,
+  config_read: BUDGET.fast,
+  config_write: BUDGET.fast,
 };
 
 class PluginError extends Error {
@@ -144,6 +146,16 @@ if (channel) {
         const broker = (msg.args && msg.args.broker) || 'all';
         const result = await callWorker('invest_broker_sync', { broker: broker }, BUDGET.normal);
         reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
+        return;
+      }
+      if (msg.action === 'config_read') {
+        const result = await callWorker('config_read', {}, BUDGET.fast);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, config: result.config || {} });
+        return;
+      }
+      if (msg.action === 'config_write') {
+        const result = await callWorker('config_write', msg.args || {}, BUDGET.fast);
+        reply({ type: 'settings-response', reqId: reqId, ok: result.ok, error: result.error ? { code: 'WRITE_FAILED', message: result.error } : undefined });
         return;
       }
       reply({

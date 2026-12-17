@@ -1,0 +1,16 @@
+{
+  "name": "cindy-plugin",
+  "version": "1.0.0",
+  "description": "Portfolio assistant delivered to **agent harnesses**: a Cindy plugin and an MCP server for Claude, Codex, Cursor and any other MCP client.",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "js-yaml": "^5.6.0"
+  }
+}

@@ -12,6 +12,116 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 
+// --- Minimal YAML parser/serializer for config.yaml subset ---
+// Handles: key: value, nested sections, arrays (- item), booleans, numbers, null, strings.
+function parseScalar(v) {
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if (v === 'null' || v === '~') return null;
+  const n = Number(v);
+  if (!isNaN(n) && v.trim() !== '') return n;
+  return v;
+}
+
+function parseYaml(text) {
+  const lines = text.split('\n');
+  const root = {};
+  // Pre-compute entries: { i, indent, type, key?, value? }
+  const entries = [];
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (!raw.trim() || raw.trim().startsWith('#')) continue;
+    const indent = raw.search(/\S/);
+    const content = raw.trim();
+    if (content.startsWith('- ')) {
+      entries.push({ i, indent, type: 'item', value: content.slice(2).trim() });
+    } else {
+      const m = content.match(/^([^:]+):\s*(.*)$/);
+      if (m) {
+        entries.push({ i, indent, type: 'key', key: m[1].trim(), value: m[2].trim() });
+      }
+    }
+  }
+
+  const stack = [{ obj: root, indent: -1 }];
+  for (let e = 0; e < entries.length; e++) {
+    const entry = entries[e];
+
+    if (entry.type === 'item') {
+      // Array item: only pop contexts deeper than this indent.
+      // An item at the same indent as its array key stays in the array.
+      while (stack.length > 1 && stack[stack.length - 1].indent > entry.indent) {
+        stack.pop();
+      }
+    } else {
+      // key:value: pop everything at or above this indent.
+      while (stack.length > 1 && stack[stack.length - 1].indent >= entry.indent) {
+        stack.pop();
+      }
+      // A key:value cannot sit inside an array — exit the array context.
+      if (Array.isArray(stack[stack.length - 1].obj)) {
+        stack.pop();
+        while (stack.length > 1 && stack[stack.length - 1].indent >= entry.indent) {
+          stack.pop();
+        }
+      }
+    }
+
+    const top = stack[stack.length - 1];
+
+    if (entry.type === 'item') {
+      if (!Array.isArray(top.obj)) continue;
+      top.obj.push(parseScalar(entry.value));
+    } else {
+      if (entry.value === '') {
+        // Peek at next entry with indent >= this key's indent to decide object vs array
+        let nextIsArray = false;
+        for (let j = e + 1; j < entries.length; j++) {
+          const ne = entries[j];
+          if (ne.indent >= entry.indent) {
+            nextIsArray = ne.type === 'item';
+            break;
+          }
+        }
+        if (nextIsArray) {
+          const arr = [];
+          top.obj[entry.key] = arr;
+          stack.push({ obj: arr, indent: entry.indent });
+        } else {
+          const newObj = {};
+          top.obj[entry.key] = newObj;
+          stack.push({ obj: newObj, indent: entry.indent });
+        }
+      } else {
+        top.obj[entry.key] = parseScalar(entry.value);
+      }
+    }
+  }
+  return root;
+}
+
+function dumpYaml(obj, indent) {
+  if (indent === undefined) indent = 0;
+  const pad = '  '.repeat(indent);
+  let out = '';
+  for (const [key, value] of Object.entries(obj)) {
+    if (value === null || value === undefined) {
+      out += pad + key + ': null\n';
+    } else if (Array.isArray(value)) {
+      out += pad + key + ':\n';
+      for (const item of value) {
+        out += pad + '  - ' + String(item) + '\n';
+      }
+    } else if (typeof value === 'object') {
+      out += pad + key + ':\n';
+      out += dumpYaml(value, indent + 1);
+    } else {
+      out += pad + key + ': ' + String(value) + '\n';
+    }
+  }
+  return out;
+}
+
 // Cindy tool name -> engine MCP tool name (or a function of the params).
 const TOOL_MAP = {
   invest_status: 'health_check',
@@ -33,6 +143,8 @@ const TOOL_MAP = {
   invest_news: 'get_news',
   invest_broker_sync: 'sync_broker',
   invest_reports: 'get_reports',
+  config_read: 'config_read',
+  config_write: 'config_write',
 };
 
 class InvestWorker {
@@ -77,7 +189,31 @@ class InvestWorker {
 
   getConfigPath() {
     const cfg = path.join(this.configDir, 'config.yaml');
-    return fs.existsSync(cfg) ? cfg : null;
+    return cfg;
+  }
+
+  async readConfig() {
+    const cfg = this.getConfigPath();
+    try {
+      const text = fs.readFileSync(cfg, 'utf8');
+      const data = parseYaml(text) || {};
+      return { ok: true, config: data };
+    } catch (e) {
+      if (e.code === 'ENOENT') return { ok: true, config: {} };
+      return { ok: false, error: e.message };
+    }
+  }
+
+  async writeConfig(newConfig) {
+    const cfg = path.join(this.configDir, 'config.yaml');
+    try {
+      fs.mkdirSync(this.configDir, { recursive: true });
+      const text = dumpYaml(newConfig);
+      fs.writeFileSync(cfg, text, 'utf8');
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
   }
 
   async start() {
@@ -225,6 +361,19 @@ async function handleRequestInner(line) {
   const { id, method, params } = request;
   if (!method) {
     sendResponse(id, null, { code: -32600, message: 'invalid request: method required' });
+    return;
+  }
+
+  // Config read/write are handled directly by the worker (fs access),
+  // not forwarded to the Rust engine.
+  if (method === 'config_read') {
+    const result = await worker.readConfig();
+    sendResponse(id, result);
+    return;
+  }
+  if (method === 'config_write') {
+    const result = await worker.writeConfig(params || {});
+    sendResponse(id, result);
     return;
   }
 
