@@ -704,6 +704,12 @@ pub struct MarketSnapshot {
     pub is_fresh: bool,
 }
 
+impl Default for MarketSnapshot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MarketSnapshot {
     pub fn new() -> Self {
         Self {
@@ -1468,9 +1474,9 @@ impl TechnicalGen {
         let mut e = Vec::new();
         let first = v[..per].iter().sum::<Decimal>() / Decimal::from(per);
         e.push(first);
-        for i in per..v.len() {
+        for item in &v[per..] {
             let prev = *e.last().unwrap();
-            e.push((v[i] - prev) * mult + prev);
+            e.push((*item - prev) * mult + prev);
         }
         Ok(e)
     }
@@ -1509,7 +1515,7 @@ impl SignalEngine {
                 >= Decimal::try_from(self.config.min_signal_strength)
                     .unwrap_or(Decimal::from_f64_retain(0.3).unwrap())
         });
-        a.sort_by(|a, b| b.strength.cmp(&a.strength));
+        a.sort_by_key(|s| std::cmp::Reverse(s.strength));
         Ok(a)
     }
 }
@@ -2025,7 +2031,7 @@ impl Trader {
                 self.priority(strength, conf),
             ));
         }
-        d.sort_by(|a, b| b.priority.cmp(&a.priority));
+        d.sort_by_key(|x| std::cmp::Reverse(x.priority));
         if d.len() > self.config.max_daily_trades as usize {
             d.truncate(self.config.max_daily_trades as usize);
         }
@@ -2128,7 +2134,7 @@ impl Trader {
         let b = ((strength + conf) / Decimal::from(2) * Decimal::from(10))
             .to_u8()
             .unwrap_or(5);
-        b.min(10).max(1)
+        b.clamp(1, 10)
     }
 }
 
@@ -2955,7 +2961,7 @@ impl ReportGenerator {
                 unrealized_pnl_pct: x.unrealized_pnl_pct,
             })
             .collect();
-        top.sort_by(|a, b| b.market_value.cmp(&a.market_value));
+        top.sort_by_key(|x| std::cmp::Reverse(x.market_value));
         top.truncate(10);
 
         let spy = m
@@ -3133,23 +3139,19 @@ pub struct StoredRun {
 /// Works identically on Windows, Linux and macOS.
 #[derive(Debug)]
 pub struct Storage {
-    config: Arc<StorageConfig>,
     data_dir: PathBuf,
 }
 
 impl Storage {
     pub async fn new(c: &EngineConfig) -> AnyhowResult<Self> {
-        let sc = Arc::new(c.storage.clone());
+        let sc = &c.storage;
         let dd = PathBuf::from(&sc.sqlite_path)
             .parent()
             .unwrap_or(&PathBuf::from("."))
             .to_path_buf();
         std::fs::create_dir_all(&dd)?;
         std::fs::create_dir_all(dd.join("runs"))?;
-        Ok(Self {
-            config: sc,
-            data_dir: dd,
-        })
+        Ok(Self { data_dir: dd })
     }
 
     fn positions_path(&self) -> PathBuf {
@@ -3428,7 +3430,7 @@ impl InvestEngine {
                 _ => out.push(StockScore::empty(sym)),
             }
         }
-        out.sort_by(|a, b| b.score.cmp(&a.score));
+        out.sort_by_key(|x| std::cmp::Reverse(x.score));
         out
     }
 
@@ -3442,7 +3444,7 @@ impl InvestEngine {
         excluded: &[String],
     ) -> AnyhowResult<PiePlan> {
         // Candidate universe: preferred symbols first, then liquid sector leaders.
-        let mut universe: Vec<String> = preferred.iter().cloned().collect();
+        let mut universe: Vec<String> = preferred.to_vec();
         for sym in default_universe(sectors) {
             if !universe.contains(&sym) {
                 universe.push(sym);
@@ -3507,7 +3509,7 @@ impl InvestEngine {
             }
         }
 
-        items.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+        items.sort_by_key(|x| std::cmp::Reverse(x.published_at));
         Ok(items)
     }
 
@@ -4086,7 +4088,7 @@ mod tests {
     fn config_default_validates() {
         let cfg = EngineConfig::default();
         assert!(cfg.validate().is_ok());
-        assert_eq!(cfg.trading.paper_trading, true);
+        assert!(cfg.trading.paper_trading);
     }
 
     #[test]
@@ -4356,7 +4358,7 @@ mod tests {
         std::fs::write(&path, serde_yaml::to_string(&cfg).unwrap()).unwrap();
         let loaded = EngineConfig::load(&path).unwrap();
         assert_eq!(loaded.portfolio.base_currency, cfg.portfolio.base_currency);
-        assert_eq!(loaded.trading.paper_trading, true);
+        assert!(loaded.trading.paper_trading);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
