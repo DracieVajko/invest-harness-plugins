@@ -100,9 +100,9 @@
     <div class="section">
       <h2>🔑 Quick Actions</h2>
       <div class="btn-group">
-        <button class="btn btn-primary" onclick="initConfig()">🚀 Initialize / Re-configure</button>
-        <button class="btn btn-secondary" onclick="generateKeys()">🔐 Generate API Keys</button>
-        <button class="btn btn-secondary" onclick="testConnection()">🔍 Test Connections</button>
+        <button class="btn btn-primary" id="btn-init-config">🚀 Initialize / Re-configure</button>
+        <button class="btn btn-secondary" id="btn-generate-keys">🔐 Generate API Keys</button>
+        <button class="btn btn-secondary" id="btn-test-connection">🔍 Test Connections</button>
       </div>
       <div class="info-box">
         <strong>First time setup:</strong> Click "Initialize" to create config directory, generate secure API keys (stored in OS keychain/keyring, not in project folder), and configure broker connections.
@@ -112,7 +112,7 @@
     <div class="section">
       <h2>📊 Engine Status</h2>
       <div id="engineStatus" class="status warn">Checking...</div>
-      <button class="btn btn-secondary" onclick="checkStatus()">Refresh Status</button>
+      <button class="btn btn-secondary" id="btn-refresh-status">Refresh Status</button>
     </div>
   </div>
 
@@ -127,7 +127,7 @@
         <div class="broker-header">
           <span class="broker-name">📈 Trading212</span>
           <label class="toggle">
-            <input type="checkbox" id="trading212Enabled" aria-label="Enable Trading212" onchange="toggleBroker('trading212', this.checked)">
+            <input type="checkbox" id="trading212Enabled" aria-label="Enable Trading212">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -154,7 +154,7 @@
         <div class="broker-header">
           <span class="broker-name">🦙 Alpaca</span>
           <label class="toggle">
-            <input type="checkbox" id="alpacaEnabled" aria-label="Enable Alpaca" onchange="toggleBroker('alpaca', this.checked)">
+            <input type="checkbox" id="alpacaEnabled" aria-label="Enable Alpaca">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -181,7 +181,7 @@
         <div class="broker-header">
           <span class="broker-name">🏛️ Interactive Brokers (IBKR)</span>
           <label class="toggle">
-            <input type="checkbox" id="ibkrEnabled" aria-label="Enable Interactive Brokers" onchange="toggleBroker('ibkr', this.checked)">
+            <input type="checkbox" id="ibkrEnabled" aria-label="Enable Interactive Brokers">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -206,8 +206,8 @@
       </div>
 
       <div class="btn-group">
-        <button class="btn btn-primary" onclick="saveBrokers()">💾 Save Broker Config</button>
-        <button class="btn btn-secondary" onclick="testAllBrokers()">🔍 Test All Connections</button>
+        <button class="btn btn-primary" id="btn-save-brokers">💾 Save Broker Config</button>
+        <button class="btn btn-secondary" id="btn-test-brokers">🔍 Test All Connections</button>
       </div>
     </div>
 
@@ -215,7 +215,7 @@
       <h2>💰 Multi-Account Support</h2>
       <p class="help-text">Configure multiple accounts per broker for parallel runs.</p>
       <div id="accountsList"></div>
-      <button class="btn btn-secondary" onclick="addAccount()">➕ Add Account</button>
+      <button class="btn btn-secondary" id="btn-add-account">➕ Add Account</button>
     </div>
   </div>
 
@@ -270,7 +270,7 @@
 
       <h3>Per-Position Overrides</h3>
       <div id="positionAlerts"></div>
-      <button class="btn btn-secondary" onclick="addPositionAlert()">➕ Add Position Alert</button>
+      <button class="btn btn-secondary" id="btn-add-alert">➕ Add Position Alert</button>
     </div>
   </div>
 
@@ -420,8 +420,8 @@
       </div>
 
       <div class="btn-group">
-        <button class="btn btn-primary" onclick="saveAdvanced()">💾 Save Advanced Settings</button>
-        <button class="btn btn-secondary" onclick="resetAdvanced()">↩️ Reset to Defaults</button>
+        <button class="btn btn-primary" id="btn-save-advanced">💾 Save Advanced Settings</button>
+        <button class="btn btn-secondary" id="btn-reset-advanced">↩️ Reset to Defaults</button>
       </div>
     </div>
 
@@ -439,162 +439,6 @@
     </div>
   </div>
 
-  <script>
-    // The settings page cannot call the worker or the network itself: it asks
-    // main.js over a BroadcastChannel, and main.js forwards to the engine.
-    const channel = new BroadcastChannel('invest-connector');
-    const pending = new Map();
-    let requestSeq = 0;
-
-    channel.onmessage = (event) => {
-      const msg = event.data;
-      if (!msg || msg.type !== 'settings-response') return;
-      const waiter = pending.get(msg.reqId);
-      if (!waiter) return;
-      pending.delete(msg.reqId);
-      if (msg.ok) waiter.resolve(msg);
-      else waiter.reject(new Error((msg.error && msg.error.message) || 'Request failed'));
-    };
-
-    function request(action, args) {
-      const reqId = String(++requestSeq);
-      return new Promise((resolve, reject) => {
-        pending.set(reqId, { resolve, reject });
-        channel.postMessage({ type: 'settings-request', reqId, action, args });
-        setTimeout(() => {
-          if (pending.delete(reqId)) reject(new Error('The engine did not answer in time.'));
-        }, 60000);
-      });
-    }
-
-    // Tab switching
-    document.querySelectorAll('.tab').forEach(tab => {
-      tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        tab.classList.add('active');
-        document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
-      });
-    });
-
-    // Broker toggles
-    function toggleBroker(broker, enabled) {
-      document.getElementById(broker + 'Fields').style.display = enabled ? 'block' : 'none';
-      document.getElementById(broker + 'Enabled').checked = enabled;
-    }
-
-    // Engine settings live in config.yaml; this page can read status and test
-    // connections, but it cannot rewrite the engine configuration yet.
-    async function loadConfig() {
-      document.getElementById('engineStatus').textContent =
-        'Engine settings: edit config.yaml in %APPDATA%\\invest-connector or use the invest CLI.';
-      checkStatus();
-    }
-
-    function applyConfig(config) {
-      // Apply to form fields
-      if (config.engine) {
-        document.getElementById('dataDir').value = config.engine.data_dir || '';
-        document.getElementById('logLevel').value = config.engine.log_level || 'INFO';
-        document.getElementById('timezone').value = config.engine.timezone || 'UTC';
-      }
-      if (config.brokers) {
-        ['trading212', 'alpaca', 'ibkr'].forEach(b => {
-          if (config.brokers[b]) {
-            document.getElementById(b + 'Enabled').checked = config.brokers[b].enabled;
-            toggleBroker(b, config.brokers[b].enabled);
-            if (config.brokers[b].api_key) document.getElementById(b + 'ApiKey').value = '••••••••';
-            if (config.brokers[b].api_secret) document.getElementById(b + 'ApiSecret').value = '••••••••';
-          }
-        });
-      }
-      if (config.alerts) {
-        document.getElementById('defaultTakeProfit').value = config.alerts.default_take_profit || 500;
-        document.getElementById('defaultStopLoss').value = config.alerts.default_stop_loss || -100;
-        document.getElementById('alertInterval').value = config.alerts.check_interval_minutes || 15;
-      }
-      if (config.news) {
-        document.getElementById('newsHours').value = config.news.hours || 28;
-      }
-      if (config.pie_builder) {
-        document.getElementById('defaultRiskProfile').value = config.pie_builder.default_risk_profile || 'moderate';
-        document.getElementById('maxStocks').value = config.pie_builder.max_stocks || 20;
-      }
-    }
-
-    async function checkStatus() {
-      try {
-        const result = await connector.invest_status();
-        document.getElementById('engineStatus').className = 'status ok';
-        document.getElementById('engineStatus').textContent = '✅ Engine connected: ' + (result.status || 'ok');
-      } catch (e) {
-        document.getElementById('engineStatus').className = 'status error';
-        document.getElementById('engineStatus').textContent = '❌ Engine not connected: ' + e.message;
-      }
-    }
-
-    async function initConfig() {
-      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI to initialize.');
-    }
-
-    async function generateKeys() {
-      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI to generate keys.');
-    }
-
-    async function testConnection() {
-      try {
-        const health = await connector.invest_health();
-        alert('Engine health:\n\n' + health);
-      } catch (e) {
-        alert('Health check failed: ' + e.message);
-      }
-    }
-
-    async function saveBrokers() {
-      alert('Broker keys are not saved from this page yet. Put them in %APPDATA%\\invest-connector\\config.yaml.');
-    }
-
-    async function testAllBrokers() {
-      const lines = [];
-      for (const broker of ['trading212', 'alpaca', 'ibkr']) {
-        if (!document.getElementById(broker + 'Enabled').checked) continue;
-        try {
-          lines.push(broker + ': ' + (await connector.invest_broker_sync({ broker })));
-        } catch (e) {
-          lines.push(broker + ': failed - ' + e.message);
-        }
-      }
-      alert(lines.length ? lines.join('\n\n') : 'No broker is enabled.');
-    }
-
-    async function saveAdvanced() {
-      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml.');
-    }
-
-    function resetAdvanced() {
-      if (confirm('Reset all advanced settings to defaults?')) {
-        alert('Reset to defaults');
-      }
-    }
-
-    // Real bridge to the plugin; nothing here invents an answer.
-    const connector = {
-      async invest_status() {
-        const reply = await request('status');
-        return { status: reply.status };
-      },
-      async invest_health() {
-        const reply = await request('health');
-        return reply.health;
-      },
-      async invest_broker_sync(params) {
-        const reply = await request('broker', params);
-        return reply.result;
-      },
-    };
-
-    // Initialize
-    loadConfig();
-  </script>
+  <script src="settings-ui.js"></script>
 </body>
 </html>
