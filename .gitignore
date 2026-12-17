@@ -52,3 +52,5 @@ cindy-plugin/node_modules/
 tmp/
 temp/
 *.tmp
+# desloppify local state
+.desloppify/

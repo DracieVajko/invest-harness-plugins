@@ -102,11 +102,15 @@ impl McpServer {
             }
             "health_check" => {
                 let h = self.engine.health_check().await?;
-                Ok(format!(
+                let mut out = format!(
                     "Portfolio Value: ${:.2}\nPositions: {}\nLast Update: {}\nMarket Data Fresh: {}\nConnectivity: {}",
                     h.portfolio_value, h.positions_count, h.last_update, h.market_data_fresh,
                     if h.connectivity_ok { "OK" } else { "FAILED" }
-                ))
+                );
+                if !h.warnings.is_empty() {
+                    out.push_str(&format!("\nWarnings: {}", h.warnings.join("; ")));
+                }
+                Ok(out)
             }
             "get_portfolio" => {
                 let p = self.engine.portfolio.refresh().await?;
