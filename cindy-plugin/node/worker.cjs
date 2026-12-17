@@ -143,8 +143,6 @@ const TOOL_MAP = {
   invest_news: 'get_news',
   invest_broker_sync: 'sync_broker',
   invest_reports: 'get_reports',
-  config_read: 'config_read',
-  config_write: 'config_write',
 };
 
 class InvestWorker {
