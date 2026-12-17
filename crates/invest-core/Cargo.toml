@@ -8,10 +8,8 @@ authors = { workspace = true }
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
 chrono = { workspace = true }
 anyhow = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 config = { workspace = true }
@@ -26,5 +24,6 @@ rust_decimal = { version = "1.36", features = ["serde"] }
 urlencoding = "2.1"
 
 [dev-dependencies]
+serde_yaml = { workspace = true }
 wiremock = "0.6"
 rust_decimal_macros = "1.36"

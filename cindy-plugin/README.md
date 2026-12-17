@@ -10,13 +10,13 @@ Part of the Invest family:
 ## What's inside
 
 ```
-cindy-plugin/           Cindy plugin (ghost.json, main.js, settings.html, worker.cjs)
+cindy-plugin/           Cindy plugin (ghost.json, main.js, settings.html, settings-ui.js, worker.cjs)
 crates/invest-mcp/      MCP server: stdio (invest-mcp) + HTTP (invest-mcp-http)
 crates/invest-core/     Engine library (vendored)
 skills/                 Cindy skill
 tests/js/               Plugin unit tests (node --test)
-tests/ui/               Browser UI tests (Playwright + axe WCAG 2.2 AA)
-.github/workflows/      CI: rust, js, ui, security
+tests/ui/               Playwright specs: functional, security, axe a11y, responsive, visual
+.github/workflows/      CI: rust, js, ui-smoke, ui-regression, security
 ```
 
 ## MCP server (Claude, Codex, Cursor, ...)
@@ -33,20 +33,27 @@ cargo build --release
 
 HTTP auth: if `internal_keys.json` (written by `invest init`) contains `mcp_api_key`, requests must send `Authorization: Bearer <key>`; `--no-auth` disables the check on localhost.
 
-MCP tools: `analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `check_alerts`, `get_news`.
+MCP tools (15): `analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`.
 
 ## Cindy plugin
 
-Tools (18): `invest_status`, `invest_analyze`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_screen`, `invest_build_pie`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_place_order`, `invest_reports`, `invest_watchlist`, `invest_config`, `invest_init`.
+Tools (15): `invest_status`, `invest_analyze`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_build_pie`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_reports`, plus `config_read` and `config_write` (internal settings-page tools, not callable by the assistant).
 
 The plugin bridges to the Rust engine over JSON-RPC stdio (`cindy-plugin/node/worker.cjs`). It expects the engine binary on PATH or next to the plugin.
 
 ## Tests
 
+See [README-TESTING.md](README-TESTING.md) for the VISTA tool selection, test architecture, quality gates and manual release checklist.
+
 ```bash
-cargo test --workspace                 # 19 core tests
-node --test tests/js/                  # 4 plugin tests
-NODE_PATH=$(npm root -g) node tests/ui/settings.spec.mjs   # 22 browser checks incl. axe
+cargo test --workspace          # 25 Rust tests (23 core + 2 HTTP auth)
+npm run test:js                 # 7 plugin tests (main.js security/bridge + worker/config)
+npm ci && npx playwright install --with-deps chromium firefox webkit
+npm run test:ui:smoke           # Chromium smoke (@smoke)
+npm run test:ui                 # full matrix: Chromium, Firefox, WebKit + visual baselines
+npm run test:ui:a11y            # WCAG 2.2 AA / keyboard / reduced-motion subset
+npm run test:ui:visual          # Chromium visual regression
+npm run test:ui:security        # hostile config/alert/error text (DOM XSS probes)
 cargo audit
 ```
 

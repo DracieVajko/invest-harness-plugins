@@ -237,9 +237,13 @@ class InvestWorker {
   async writeConfig(newConfig) {
     const cfg = path.join(this.configDir, 'config.yaml');
     try {
-      fs.mkdirSync(this.configDir, { recursive: true });
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
       const text = dumpYaml(newConfig);
-      fs.writeFileSync(cfg, text, 'utf8');
+      // The file can hold broker API keys, so keep it owner-only on POSIX.
+      fs.writeFileSync(cfg, text, { encoding: 'utf8', mode: 0o600 });
+      if (process.platform !== 'win32') {
+        try { fs.chmodSync(cfg, 0o600); } catch (_) { /* best effort */ }
+      }
       return { ok: true };
     } catch (e) {
       return { ok: false, error: e.message };

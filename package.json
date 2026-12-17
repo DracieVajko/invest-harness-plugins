@@ -4,9 +4,16 @@
   "description": "Test harness for the Invest Connector project (not shipped)",
   "scripts": {
     "test:js": "node --test tests/js/",
-    "test:ui": "node tests/ui/settings.spec.mjs"
+    "test:ui": "playwright test",
+    "test:ui:smoke": "playwright test --grep @smoke --project=chromium",
+    "test:ui:a11y": "playwright test --grep @a11y",
+    "test:ui:visual": "playwright test --grep @visual --project=chromium",
+    "test:ui:visual:update": "playwright test --grep @visual --project=chromium --update-snapshots",
+    "test:ui:security": "playwright test --grep @security"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@playwright/test": "1.66.0",
     "axe-core": "^4.11.0"
   }
 }

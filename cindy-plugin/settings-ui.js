@@ -23,15 +23,40 @@
       const on = t.dataset.tab === name;
       t.classList.toggle('active', on);
       t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll('.tab-content').forEach(function (c) {
       c.classList.toggle('active', c.id === 'tab-' + name);
     });
   }
 
-  tabs.forEach(function (tab) {
+  // WAI-ARIA tabs keyboard pattern: Left/Right move + activate, Home/End jump.
+  function focusTabAt(index) {
+    const next = tabs[(index + tabs.length) % tabs.length];
+    if (!next) return;
+    activateTab(next.dataset.tab);
+    next.focus();
+  }
+
+  tabs.forEach(function (tab, index) {
     tab.addEventListener('click', function () {
       activateTab(tab.dataset.tab);
+    });
+    tab.addEventListener('keydown', function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        focusTabAt(index + 1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        focusTabAt(index - 1);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        focusTabAt(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        focusTabAt(tabs.length - 1);
+      }
     });
   });
 

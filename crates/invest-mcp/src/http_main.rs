@@ -53,6 +53,31 @@ fn load_api_key() -> Option<String> {
         .map(String::from)
 }
 
+/// Compare two byte strings without short-circuiting on the first mismatch.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// True when the bind address only accepts connections from this machine.
+fn is_loopback_bind(bind: &str) -> bool {
+    let host = match bind.rsplit_once(':') {
+        Some((h, _)) => h.trim_matches(['[', ']']),
+        None => bind,
+    };
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false)
+}
+
 async fn mcp_handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -63,7 +88,8 @@ async fn mcp_handler(
             .get("authorization")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if auth != format!("Bearer {}", expected) {
+        let wanted = format!("Bearer {}", expected);
+        if !constant_time_eq(auth.as_bytes(), wanted.as_bytes()) {
             return (
                 StatusCode::UNAUTHORIZED,
                 Json(serde_json::json!({ "error": "unauthorized" })),
@@ -105,10 +131,24 @@ async fn main() -> anyhow::Result<()> {
     config.validate()?;
 
     let api_key = if cli.no_auth { None } else { load_api_key() };
-    if api_key.is_some() {
+    if cli.no_auth {
+        if !is_loopback_bind(&cli.bind) {
+            anyhow::bail!(
+                "--no-auth is only allowed with a loopback bind address, not {}",
+                cli.bind
+            );
+        }
+        tracing::warn!(
+            "--no-auth given: HTTP endpoint on {} requires no bearer token",
+            cli.bind
+        );
+    } else if api_key.is_some() {
         tracing::info!("Bearer-token auth enabled (mcp_api_key from internal_keys.json)");
-    } else if !cli.no_auth {
-        tracing::warn!("No mcp_api_key found: HTTP endpoint is unauthenticated");
+    } else {
+        anyhow::bail!(
+            "No mcp_api_key found in internal_keys.json: HTTP server requires bearer auth. \
+             Create the key (e.g. via `invest init`), or pass --no-auth together with a loopback bind address for local use."
+        );
     }
 
     let server = McpServer::new(config).await?;
@@ -130,4 +170,26 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{constant_time_eq, is_loopback_bind};
+
+    #[test]
+    fn token_comparison_checks_full_value() {
+        assert!(constant_time_eq(b"Bearer abc", b"Bearer abc"));
+        assert!(!constant_time_eq(b"Bearer abc", b"Bearer abd"));
+        assert!(!constant_time_eq(b"Bearer abc", b"Bearer ab"));
+    }
+
+    #[test]
+    fn loopback_detection_covers_localhost_v4_and_v6() {
+        assert!(is_loopback_bind("127.0.0.1:8080"));
+        assert!(is_loopback_bind("localhost:8080"));
+        assert!(is_loopback_bind("[::1]:8080"));
+        assert!(!is_loopback_bind("0.0.0.0:8080"));
+        assert!(!is_loopback_bind("192.168.1.5:8080"));
+        assert!(!is_loopback_bind("example.com:8080"));
+    }
 }

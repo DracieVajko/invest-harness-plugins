@@ -282,7 +282,11 @@ impl McpServer {
                     return Ok(match (format, parsed) {
                         ("json", _) => format!("{}\n\n{}", header, run.report_json),
                         ("html", Ok(report)) => {
-                            format!("<p>{}</p>\n{}", escape_html(&header), format_report_html(&report))
+                            format!(
+                                "<p>{}</p>\n{}",
+                                escape_html(&header),
+                                format_report_html(&report)
+                            )
                         }
                         ("html", Err(_)) => format!(
                             "<p>{}</p>\n<pre>{}</pre>",
@@ -652,7 +656,10 @@ fn format_report_html(report: &invest_core::Report) -> String {
         ("Cash", format!("${:.2}", ps.cash)),
         ("Invested", format!("${:.2}", ps.invested)),
         ("Unrealized P&L", format!("${:+.2}", ps.unrealized_pnl)),
-        ("Day change", format!("${:+.2} ({:+.2}%)", ps.day_change, ps.day_change_pct)),
+        (
+            "Day change",
+            format!("${:+.2} ({:+.2}%)", ps.day_change, ps.day_change_pct),
+        ),
         ("Positions", ps.positions_count.to_string()),
     ] {
         h.push_str(&format!(
@@ -702,11 +709,18 @@ fn format_report_html(report: &invest_core::Report) -> String {
     for (label, value) in [
         ("Score", format!("{:.1}/100", ra.portfolio_risk_score)),
         ("Max position", format!("{:.1}%", ra.max_position_risk)),
-        ("Sector concentration", format!("{:.1}%", ra.sector_concentration)),
+        (
+            "Sector concentration",
+            format!("{:.1}%", ra.sector_concentration),
+        ),
         ("VaR 95% 1d", format!("${:.2}", ra.var_95_1d)),
         ("Liquidity", format!("{:.1}/100", ra.liquidity_score)),
     ] {
-        h.push_str(&format!("<dt>{}</dt><dd>{}</dd>\n", label, escape_html(&value)));
+        h.push_str(&format!(
+            "<dt>{}</dt><dd>{}</dd>\n",
+            label,
+            escape_html(&value)
+        ));
     }
     h.push_str("</dl>\n");
 

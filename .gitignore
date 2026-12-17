@@ -37,6 +37,9 @@ cache/
 # Test output
 coverage/
 *.profraw
+test-results/
+playwright-report/
+blob-report/
 
 # Node
 node_modules/

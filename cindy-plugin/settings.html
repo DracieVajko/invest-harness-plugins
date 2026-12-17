@@ -6,6 +6,7 @@
   <title>Invest Connector Settings</title>
   <style>
     :root {
+      color-scheme: light dark;
       --bg: #f4f5f2;
       --surface: #ffffff;
       --surface-muted: #f8f9f7;
@@ -14,24 +15,80 @@
       --muted: #5a6a67;
       --line: #dfe5e1;
       --line-strong: #c6d0cb;
+      --line-hover: #b4c1bb;
+      --tabs-bg: #e9ede9;
       --accent: #0e6b5c;
       --accent-strong: #0a5549;
       --accent-soft: #e6f4f1;
       --accent-border: #bfe0d8;
+      --accent-ink: #0b4c42;
+      --rule-ink: #123f38;
+      --primary-bg: #0e6b5c;
+      --primary-bg-hover: #0a5549;
       --ok: #0e6b5c;
       --ok-soft: #e6f4f1;
       --warn: #7a5200;
       --warn-soft: #fff4d6;
       --warn-border: #f0dca4;
+      --warn-dot: #b37900;
       --err: #b42318;
       --err-soft: #fdecea;
       --err-border: #f3c3bd;
+      --toggle-off: #c9d3ce;
+      --code-bg: rgba(23, 33, 31, 0.07);
+      --toast-bg: #17211f;
+      --toast-ink: #ffffff;
+      --focus-ring-input: rgba(14, 107, 92, 0.16);
+      --accent-shadow: 0 1px 2px rgba(14, 107, 92, 0.25), 0 10px 20px -10px rgba(14, 107, 92, 0.65);
+      --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235a6a67' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
       --radius-lg: 16px;
       --radius-md: 12px;
       --radius-sm: 10px;
       --shadow-card: 0 1px 2px rgba(16, 24, 22, 0.04), 0 10px 26px -18px rgba(16, 24, 22, 0.18);
       --shadow-pop: 0 1px 2px rgba(16, 24, 22, 0.08), 0 16px 36px -12px rgba(16, 24, 22, 0.28);
       --ease: cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #0f1514;
+        --surface: #161e1c;
+        --surface-muted: #1b2523;
+        --ink: #eef4f2;
+        --ink-soft: #c8d4d0;
+        --muted: #9db0aa;
+        --line: #26332f;
+        --line-strong: #3a4b45;
+        --line-hover: #4b5f58;
+        --tabs-bg: #111918;
+        --accent: #4cc9b4;
+        --accent-strong: #8ae5d5;
+        --accent-soft: #102722;
+        --accent-border: #1e4a42;
+        --accent-ink: #a9ebe0;
+        --rule-ink: #d2e8e3;
+        --primary-bg: #176f61;
+        --primary-bg-hover: #115c50;
+        --ok: #5fd3bf;
+        --ok-soft: #102722;
+        --warn: #f2c14e;
+        --warn-soft: #33280a;
+        --warn-border: #5c4a14;
+        --warn-dot: #f2c14e;
+        --err: #ff8a80;
+        --err-soft: #3a1715;
+        --err-border: #6b2b26;
+        --toggle-off: #40514b;
+        --code-bg: rgba(238, 244, 242, 0.12);
+        --toast-bg: #eef5f3;
+        --toast-ink: #101715;
+        --focus-ring-input: rgba(76, 201, 180, 0.28);
+        --accent-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 20px -10px rgba(0, 0, 0, 0.7);
+        --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239db0aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 26px -18px rgba(0, 0, 0, 0.8);
+        --shadow-pop: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 36px -12px rgba(0, 0, 0, 0.85);
+      }
     }
 
     * { box-sizing: border-box; }
@@ -67,9 +124,9 @@
       display: grid;
       place-items: center;
       border-radius: 13px;
-      background: var(--accent);
+      background: var(--primary-bg);
       color: #fff;
-      box-shadow: 0 1px 2px rgba(14, 107, 92, 0.25), 0 10px 20px -10px rgba(14, 107, 92, 0.65);
+      box-shadow: var(--accent-shadow);
     }
 
     h1 {
@@ -94,7 +151,7 @@
       flex-wrap: wrap;
       gap: 4px;
       padding: 4px;
-      background: #e9ede9;
+      background: var(--tabs-bg);
       border-radius: 14px;
       margin-bottom: 18px;
     }
@@ -209,7 +266,7 @@
       appearance: none;
       -webkit-appearance: none;
       padding-right: 36px;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235a6a67' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+      background-image: var(--select-arrow);
       background-repeat: no-repeat;
       background-position: right 12px center;
     }
@@ -221,7 +278,7 @@
     textarea:focus {
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 4px rgba(14, 107, 92, 0.16);
+      box-shadow: 0 0 0 4px var(--focus-ring-input);
     }
 
     .field-row {
@@ -245,7 +302,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      min-height: 40px;
+      min-height: 44px;
       font-size: 14px;
       color: var(--ink);
       cursor: pointer;
@@ -258,10 +315,15 @@
       accent-color: var(--accent);
     }
 
+    .checkbox-group input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 12.5px;
-      background: rgba(23, 33, 31, 0.07);
+      background: var(--code-bg);
       padding: 1px 5px;
       border-radius: 5px;
     }
@@ -289,12 +351,12 @@
     .btn:active { transform: scale(0.96); }
 
     .btn-primary {
-      background: var(--accent);
+      background: var(--primary-bg);
       color: #fff;
-      box-shadow: 0 1px 2px rgba(14, 107, 92, 0.25), 0 10px 20px -10px rgba(14, 107, 92, 0.65);
+      box-shadow: var(--accent-shadow);
     }
 
-    .btn-primary:hover { background: var(--accent-strong); }
+    .btn-primary:hover { background: var(--primary-bg-hover); }
 
     .btn-secondary {
       background: var(--surface);
@@ -302,7 +364,7 @@
       border-color: var(--line-strong);
     }
 
-    .btn-secondary:hover { background: var(--surface-muted); border-color: #b4c1bb; }
+    .btn-secondary:hover { background: var(--surface-muted); border-color: var(--line-hover); }
 
     .btn-danger {
       background: var(--surface);
@@ -387,7 +449,7 @@
       text-wrap: pretty;
     }
 
-    .info-box { background: var(--accent-soft); border: 1px solid var(--accent-border); color: #0b4c42; }
+    .info-box { background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent-ink); }
     .warning-box { background: var(--warn-soft); border: 1px solid var(--warn-border); color: var(--warn); }
 
     .info-box strong,
@@ -442,9 +504,10 @@
     .toggle {
       position: relative;
       width: 46px;
-      height: 28px;
+      height: 44px;
       flex: none;
       display: inline-block;
+      cursor: pointer;
     }
 
     .toggle input {
@@ -459,9 +522,12 @@
 
     .toggle-slider {
       position: absolute;
-      inset: 0;
+      left: 0;
+      right: 0;
+      top: 8px;
+      height: 28px;
       border-radius: 999px;
-      background: #c9d3ce;
+      background: var(--toggle-off);
       transition: background-color 0.2s var(--ease);
     }
 
@@ -478,9 +544,9 @@
       transition: transform 0.2s var(--ease);
     }
 
-    .toggle input:checked + .toggle-slider { background: var(--accent); }
+    .toggle input:checked + .toggle-slider { background: var(--primary-bg); }
     .toggle input:checked + .toggle-slider::before { transform: translateX(18px); }
-    .toggle input:focus-visible + .toggle-slider { box-shadow: 0 0 0 4px rgba(14, 107, 92, 0.2); }
+    .toggle input:focus-visible + .toggle-slider { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 
     /* ------------------------------------------------------------- alerts --- */
 
@@ -496,7 +562,7 @@
       margin-bottom: 10px;
       font-size: 13px;
       font-weight: 650;
-      color: #0b4c42;
+      color: var(--accent-ink);
     }
 
     .rule-list {
@@ -512,7 +578,7 @@
       align-items: flex-start;
       gap: 10px;
       font-size: 13.5px;
-      color: #123f38;
+      color: var(--rule-ink);
     }
 
     .rule-list strong { font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -525,10 +591,10 @@
       flex: none;
     }
 
-    .rule-dot.tp { background: #0e6b5c; }
-    .rule-dot.sl { background: #b42318; }
-    .rule-dot.tr { background: #b37900; }
-    .rule-dot.iv { background: #5a6a67; }
+    .rule-dot.tp { background: var(--accent); }
+    .rule-dot.sl { background: var(--err); }
+    .rule-dot.tr { background: var(--warn-dot); }
+    .rule-dot.iv { background: var(--muted); }
 
     .alert-list { display: grid; gap: 10px; margin-top: 4px; }
 
@@ -575,8 +641,8 @@
       max-width: min(520px, calc(100vw - 32px));
       padding: 12px 16px;
       border-radius: 12px;
-      background: #17211f;
-      color: #fff;
+      background: var(--toast-bg);
+      color: var(--toast-ink);
       font-size: 13.5px;
       font-weight: 500;
       line-height: 1.4;
@@ -599,7 +665,7 @@
       display: grid;
       place-items: center;
       border-radius: 50%;
-      background: var(--accent);
+      background: var(--primary-bg);
     }
 
     .toast[data-kind="error"] .toast-icon { background: var(--err); }
@@ -607,7 +673,8 @@
     .toast-text { min-width: 0; overflow-wrap: anywhere; }
 
     @media (prefers-reduced-motion: reduce) {
-      .toast, .btn, .tab, .toggle-slider, .toggle-slider::before, input, select, textarea {
+      .toast, .btn, .tab, .toggle-slider, .toggle-slider::before,
+      input[type="text"], input[type="password"], input[type="number"], select, textarea {
         transition: none;
       }
       .btn:active { transform: none; }
@@ -626,12 +693,12 @@
   </header>
 
   <div class="tabs" role="tablist" aria-label="Settings sections">
-    <button class="tab active" data-tab="general" id="tabbtn-general" role="tab" aria-selected="true" aria-controls="tab-general" type="button">General</button>
-    <button class="tab" data-tab="brokers" id="tabbtn-brokers" role="tab" aria-selected="false" aria-controls="tab-brokers" type="button">Brokers</button>
-    <button class="tab" data-tab="alerts" id="tabbtn-alerts" role="tab" aria-selected="false" aria-controls="tab-alerts" type="button">Alerts</button>
-    <button class="tab" data-tab="news" id="tabbtn-news" role="tab" aria-selected="false" aria-controls="tab-news" type="button">News &amp; Research</button>
-    <button class="tab" data-tab="pie" id="tabbtn-pie" role="tab" aria-selected="false" aria-controls="tab-pie" type="button">Pie Builder</button>
-    <button class="tab" data-tab="advanced" id="tabbtn-advanced" role="tab" aria-selected="false" aria-controls="tab-advanced" type="button">Advanced</button>
+    <button class="tab active" data-tab="general" id="tabbtn-general" role="tab" aria-selected="true" aria-controls="tab-general" tabindex="0" type="button">General</button>
+    <button class="tab" data-tab="brokers" id="tabbtn-brokers" role="tab" aria-selected="false" aria-controls="tab-brokers" tabindex="-1" type="button">Brokers</button>
+    <button class="tab" data-tab="alerts" id="tabbtn-alerts" role="tab" aria-selected="false" aria-controls="tab-alerts" tabindex="-1" type="button">Alerts</button>
+    <button class="tab" data-tab="news" id="tabbtn-news" role="tab" aria-selected="false" aria-controls="tab-news" tabindex="-1" type="button">News &amp; Research</button>
+    <button class="tab" data-tab="pie" id="tabbtn-pie" role="tab" aria-selected="false" aria-controls="tab-pie" tabindex="-1" type="button">Pie Builder</button>
+    <button class="tab" data-tab="advanced" id="tabbtn-advanced" role="tab" aria-selected="false" aria-controls="tab-advanced" tabindex="-1" type="button">Advanced</button>
   </div>
 
   <!-- General -->

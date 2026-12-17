@@ -18,8 +18,11 @@ const BUDGET = {
   slow: { timeoutMs: 120000, maxTotalMs: 600000 },
 };
 
-/* Every tool in ghost.json, with the budget it needs. The worker maps the
- * Cindy tool name to the engine MCP tool name. */
+/* Every agent-callable tool in ghost.json, with the budget it needs. The
+ * worker maps the Cindy tool name to the engine MCP tool name.
+ * config_read/config_write are settings-page internals declared in ghost.json
+ * for host method validation; they must NOT be agent-callable (they expose
+ * broker API credentials / arbitrary config writes). */
 const TOOLS = {
   invest_status: BUDGET.fast,
   invest_health: BUDGET.fast,
@@ -34,8 +37,6 @@ const TOOLS = {
   invest_build_pie: BUDGET.slow,
   invest_alerts: BUDGET.normal,
   invest_analyze: BUDGET.slow,
-  config_read: BUDGET.fast,
-  config_write: BUDGET.fast,
 };
 
 class PluginError extends Error {

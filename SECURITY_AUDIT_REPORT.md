@@ -1,0 +1,180 @@
+# Security Audit Report
+
+Date: 2026-12-17
+Scope: `D:\AI\Plugins\invest-harness-plugins` and `D:\AI\Plugins\invest-standalone`
+Auditor: autonomous application security audit (static analysis + manual review; no active exploitation)
+
+## A. Executive summary
+
+Overall security posture: **reasonable for a local desktop/agent plugin**. No Critical or High
+vulnerabilities were found. The engine runs locally, stores data under the user profile, uses
+TLS (`rustls`) for outbound HTTP, requires bearer auth on the HTTP MCP endpoint when a key is
+configured, and the plugin transport spawns the bundled engine with argument arrays (no shell).
+
+Five concrete weaknesses were found and fixed:
+
+1. HTTP MCP server started unauthenticated when `internal_keys.json` had no `mcp_api_key`
+   (and `--no-auth` could be combined with a non-loopback bind).
+2. Trading212 `base_url` could be set to cleartext `http://` for a remote host, which would
+   send Basic-auth API credentials over the network unencrypted.
+3. GitHub Actions were referenced by mutable tags instead of pinned commit SHAs, and the CI
+   JS job still syntax-checked the deleted `settings.js`.
+4. The worker wrote `config.yaml` (which stores broker API keys) with default file
+   permissions on POSIX.
+5. A symbol was interpolated into the Yahoo history URL without URL-encoding.
+
+Two informational dependency advisories remain (unmaintained `chrono` and `unsafe-libyaml`
+via `serde_yaml`; no fixed version available). No secrets were found in either working tree
+or git history.
+
+## B. Scan coverage
+
+Tools executed:
+
+| Tool | Version | Modes |
+|---|---|---|
+| Gitleaks | 8.30.1 | `gitleaks dir` (working tree) + `gitleaks git` (history) on both repos |
+| Semgrep | 1.189.0 | `--config p/rust --config p/javascript --config p/secrets --metrics off` on both repos |
+| OSV-Scanner | 2.7.1 | `osv-scanner scan source -r` on both repos (Cargo.lock, package-lock.json) |
+| Trivy | 0.77.0 | `trivy fs --scanners vuln,secret,misconfig` (excluding `target/`, `node_modules/`, `.git/`) on both repos |
+| Cargo test / node --test / Playwright+axe | cargo 1.99.1, node v26.15.0 | build/tests after fixes |
+
+Not available / not performed:
+- Nuclei — not installed; no dynamic HTTP scanning. HTTP auth was verified with direct curl
+  requests against a locally bound `127.0.0.1:18080` instance instead.
+- Shannon / Strix — not installed and not run; active exploitation requires explicit approval
+  and an isolated environment.
+- Container/IaC scanning not applicable (no Dockerfile, Kubernetes, Terraform in these repos).
+- GitHub Actions workflow was reviewed statically; not executed on GitHub.
+
+Exclusions: Rust `target/`, `node_modules/`, `.git/` (generated/vendor; lockfiles and manifests
+were still scanned by OSV/Trivy).
+
+## C. Findings summary
+
+| Severity | Initial | Fixed | Remaining |
+|---|---|---|---|
+| Critical | 0 | 0 | 0 |
+| High | 0 | 0 | 0 |
+| Medium | 2 | 2 | 0 |
+| Low | 3 | 3 | 0 |
+| Informational | 6 | 0 | 6 (2 unmaintained-crate advisories + 4 Semgrep test-only `temp_dir` INFO) |
+
+## D. Detailed findings
+
+### SEC-01 — HTTP MCP endpoint started unauthenticated without a key; `--no-auth` allowed on public binds
+- Severity: Medium (confidentiality/integrity of portfolio tools on shared machines or misconfigured binds)
+- Files: `crates/invest-mcp/src/http_main.rs`
+- Root cause: `load_api_key()` returning `None` only logged a warning and the server still
+  served `/mcp` without auth; `--no-auth` did not check the bind address. Token comparison used
+  `!=` on the full header string.
+- Evidence (before): `if api_key.is_some() {...} else if !cli.no_auth { tracing::warn!(...); }`
+  with handler skipping auth entirely when `state.api_key` was `None`.
+- Remediation: fail closed when no `mcp_api_key` exists (clear error suggesting `invest init`
+  or `--no-auth`); restrict `--no-auth` to loopback bind addresses (`127.0.0.1`, `localhost`,
+  `::1`); compare bearer tokens with a constant-time byte comparison; added unit tests.
+- Verification: unit tests pass; live run on `127.0.0.1:18080` returned `401` with no/wrong
+  token and `200` with the valid token; `--no-auth --bind 0.0.0.0:18081` was refused.
+
+### SEC-02 — Cleartext remote Trading212 base URL
+- Severity: Medium (credential exposure if misconfigured)
+- Files: `crates/invest-core/src/lib.rs` (mirrored in `invest-standalone`)
+- Root cause: `Trading212Broker::new` accepted any `base_url`, and `with_auth` sends HTTP Basic
+  credentials (API key + secret) to it.
+- Remediation: reject non-`https://` base URLs; allow `http://127.0.0.1` / `localhost` / `[::1]`
+  only for local tests. Added regression test `t212_rejects_cleartext_remote_base_url`.
+- Verification: tests pass; existing wiremock tests on `http://127.0.0.1` still pass.
+
+### SEC-03 — CI actions not pinned; stale `settings.js` syntax check
+- Severity: Low (supply-chain hardening / CI reliability)
+- Files: `.github/workflows/ci.yml`
+- Remediation: pinned `actions/checkout`, `actions/setup-node`, `Swatinem/rust-cache`,
+  `dtolnay/rust-toolchain`, and `gitleaks/gitleaks-action` to commit SHAs with version comments;
+  replaced the deleted `cindy-plugin/settings.js` syntax check with `settings-ui.js`.
+- Verification: `node --check` passes for main.js, settings-ui.js, worker.cjs; JSON/YAML
+  reviewed manually. Workflow not executed in GitHub Actions from this session.
+
+### SEC-04 — `config.yaml` written with default permissions
+- Severity: Low (secrets-at-rest on shared POSIX hosts)
+- Files: `cindy-plugin/node/worker.cjs`
+- Root cause: settings page saves broker API keys into `config.yaml`; `fs.writeFileSync` with
+  default mode leaves it readable per umask.
+- Remediation: create config dir `0o700`, write file with `mode: 0o600`, and `chmodSync(0o600)`
+  on POSIX (best effort on Windows, where `%APPDATA%` already has per-user ACLs).
+- Verification: `node --test tests/js/` pass; worker `config_read` config parsing tests pass.
+
+### SEC-05 — Unencoded symbol in Yahoo history URL
+- Severity: Low (input handling hardening)
+- Files: `crates/invest-core/src/lib.rs` (mirrored in `invest-standalone`)
+- Root cause: `format!("...chart/{}?...", s, p1, p2)` interpolated a symbol raw; other Yahoo
+  call sites already used `urlencoding::encode`.
+- Remediation: encode symbol with `urlencoding::encode`.
+- Verification: existing tests pass.
+
+### Informational — unmaintained dependency advisories
+- RUSTSEC-2026-0543: `chrono 0.4.46` unmaintained; no fixed version. Used throughout for
+  timestamps. Migration to `time`/`jiff` is a major refactor (not done).
+- RUSTSEC-2024-0449: `unsafe-libyaml 0.2.11` (via deprecated `serde_yaml`) unmaintained; no
+  fixed version and no known CVE. It parses local config YAML only.
+- Semgrep `rust.lang.security.temp-dir.temp-dir` (4 INFO hits per repo): test-only code creates
+  `temp_dir()/invest-test-<uuid>` and `invest-cfg-<uuid>` with UUIDv4-unique names; not a
+  product code path.
+
+### False positives / verified safe
+- No hardcoded secrets in working tree or git history (Gitleaks clean, 14/9 commits scanned).
+- HTML report rendering in `format_report_html` escapes every interpolated symbol/name/text
+  field with `escape_html`; settings UI writes DOM via `textContent` except constant SVG icons.
+- No `unsafe` blocks in Rust code; no `eval`/`new Function`/`document.write` in plugin JS.
+- The worker spawns the engine with an argument array and no `shell: true`; no command
+  injection surface found.
+
+## E. Changes implemented (uncommitted; awaiting approval to commit)
+
+| File | Change |
+|---|---|
+| `invest-harness-plugins/crates/invest-mcp/src/http_main.rs` | Fail-closed HTTP auth, loopback-only `--no-auth`, constant-time token compare, tests |
+| `invest-harness-plugins/crates/invest-core/src/lib.rs` | Trading212 https-only base URL validation + test; URL-encode history symbol |
+| `invest-standalone/crates/invest-core/src/lib.rs` | Mirrored core fixes |
+| `invest-harness-plugins/.github/workflows/ci.yml` | Pin actions to SHAs; fix JS syntax-check target |
+| `invest-harness-plugins/cindy-plugin/node/worker.cjs` | 0700 dir / 0600 config file on POSIX |
+| `invest-harness-plugins/SECURITY_AUDIT_REPORT.md` | This report |
+
+Tests added: `constant_time_eq` + loopback bind unit tests (2), `t212_rejects_cleartext_remote_base_url`.
+
+## F. Remaining risks
+
+- Broker API keys are stored in plaintext inside `config.yaml` (by design of the plugin settings
+  page). File permissions/ACL mitigate local other-user access; OS keyring/DPAPI integration
+  would be a larger change and is recommended if the machine is shared or backed up unencrypted.
+- `chrono` and `serde_yaml`/`unsafe-libyaml` are unmaintained (no known exploitable CVE here);
+  plan a future migration.
+- The plugin settings bridge uses `BroadcastChannel` inside the Cindy webview without message
+  authentication; trust relies on the host webview boundary. Any page in that webview context
+  could issue settings requests (same-origin host trust).
+- Dynamic testing (Nuclei/Shannon/Strix) was not performed; no network scan of third-party
+  services (Trading212/Yahoo) was done.
+- GitHub Actions workflow hardening is unverified in a live runner.
+
+## G. Verification (final)
+
+- `gitleaks dir` + `gitleaks git` (both repos): **no leaks found**.
+- `semgrep` (both repos): 4 INFO `temp-dir` hits in test modules only; no Medium/High.
+- `osv-scanner`: 2 advisories, both unmaintained-crate informational, 0 fix versions.
+- `trivy fs` (both repos): Cargo.lock + package-lock: **0 vulnerabilities, 0 secrets, 0 misconfigurations**.
+- `cargo test --workspace`:
+  - invest-harness-plugins: 23 core tests + 2 http-bin tests passed.
+  - invest-standalone: 23 core tests passed.
+- `npm run test:js` (harness): 4/4 pass.
+- `node tests/ui/settings.spec.mjs`: all UI + axe WCAG checks passed.
+- Live HTTP auth check: no token 401, wrong token 401, valid token 200; `--no-auth` on `0.0.0.0` refused with error.
+- Plugin reinstalled from built binary; `invest_health` through Cindy returned portfolio OK.
+
+## H. Recommendations
+
+1. Approve and commit the uncommitted security fixes (or review the diff first).
+2. Move broker credentials out of `config.yaml` into OS keyring/DPAPI (reuse `InvestSettings`
+   keyring ideas) if the profile directory may be accessed by other users or synced.
+3. Add OSV-Scanner (or `cargo audit` already present) and Semgrep/Trivy to the security CI job
+   once pinned action SHAs are confirmed; keep `permissions: contents: read`.
+4. Schedule a dependency migration from `chrono`/`serde_yaml` to maintained crates.
+5. Treat dynamic/active pentesting as a separate approved exercise in an isolated test environment.
