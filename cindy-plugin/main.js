@@ -1,450 +1,164 @@
-/**
- * Invest Connector - Cindy Plugin Entry Point
- * Bridges Cindy plugin protocol to Rust engine via stdio JSON-RPC
+/*
+ * Invest Connector - Cindy plugin brain.
+ *
+ * This file is sandbox code: it never touches the engine directly. Every tool
+ * call goes to the bundled Node worker (node/worker.cjs), which spawns the
+ * bundled Rust MCP engine (bin/invest-mcp.exe) and speaks JSON-RPC to it.
+ *
+ *   main.js  --cindy.node.request-->  worker.cjs  --stdio JSON-RPC-->  invest-mcp.exe
  */
 
-const { spawn } = require('child_process');
-const path = require('path');
-const fs = require('fs');
-const os = require('os');
+const CHANNEL = 'invest-connector';
 
-class InvestConnector {
-  constructor() {
-    this.process = null;
-    this.requestId = 0;
-    this.pending = new Map();
-    this.initialized = false;
-    this.config = this.loadConfig();
-  }
+/* Time budgets, in milliseconds. timeoutMs is the silence window; maxTotalMs
+ * is the hard ceiling for one call. */
+const BUDGET = {
+  fast: { timeoutMs: 30000, maxTotalMs: 60000 },
+  normal: { timeoutMs: 60000, maxTotalMs: 180000 },
+  slow: { timeoutMs: 120000, maxTotalMs: 600000 },
+};
 
-  loadConfig() {
-    const configDir = this.getConfigDir();
-    const configPath = path.join(configDir, 'config.json');
-    
-    if (fs.existsSync(configPath)) {
-      try {
-        return JSON.parse(fs.readFileSync(configPath, 'utf8'));
-      } catch (e) {
-        console.error('Failed to load config:', e);
-      }
-    }
-    return this.getDefaultConfig();
-  }
+/* Every tool in ghost.json, with the budget it needs. The worker maps the
+ * Cindy tool name to the engine MCP tool name. */
+const TOOLS = {
+  invest_status: BUDGET.fast,
+  invest_health: BUDGET.fast,
+  invest_portfolio: BUDGET.fast,
+  invest_market: BUDGET.normal,
+  invest_signals: BUDGET.normal,
+  invest_risk: BUDGET.normal,
+  invest_earnings: BUDGET.normal,
+  invest_news: BUDGET.normal,
+  invest_reports: BUDGET.fast,
+  invest_broker_sync: BUDGET.normal,
+  invest_build_pie: BUDGET.slow,
+  invest_alerts: BUDGET.normal,
+  invest_analyze: BUDGET.slow,
+};
 
-  getDefaultConfig() {
-    const homeDir = os.homedir();
-    const dataDir = path.join(homeDir, '.invest-connector');
-    
-    return {
-      engine: {
-        data_dir: dataDir,
-        log_level: 'INFO',
-        timezone: 'UTC',
-      },
-      brokers: {
-        trading212: { enabled: false, api_key: '', api_secret: '', demo: false },
-        alpaca: { enabled: false, api_key: '', api_secret: '', paper: true },
-        ibkr: { enabled: false, host: '127.0.0.1', port: 4002, client_id: 1 },
-      },
-      alerts: {
-        default_take_profit: 500,  // EUR
-        default_stop_loss: -100,   // EUR
-        check_interval_minutes: 15,
-      },
-      news: {
-        hours: 28,
-        sources: ['yahoo', 'alpha_vantage'],
-      },
-      pie_builder: {
-        default_risk_profile: 'moderate',
-        max_stocks: 20,
-      },
-    };
-  }
-
-  getConfigDir() {
-    const homeDir = os.homedir();
-    if (process.platform === 'win32') {
-      return path.join(process.env.APPDATA || homeDir, 'invest-connector');
-    }
-    return path.join(homeDir, '.config', 'invest-connector');
-  }
-
-  getEnginePath() {
-    // Try to find the compiled engine binary
-    const candidates = [
-      path.join(__dirname, '..', '..', 'target', 'release', 'invest'),
-      path.join(__dirname, '..', '..', 'target', 'debug', 'invest'),
-      path.join(__dirname, 'invest'),
-      'invest', // In PATH
-    ];
-
-    for (const candidate of candidates) {
-      const fullPath = candidate.endsWith('.exe') ? candidate : 
-        (process.platform === 'win32' ? candidate + '.exe' : candidate);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-    return 'invest'; // Fallback to PATH
-  }
-
-  async start() {
-    if (this.initialized) return;
-
-    const enginePath = this.getEnginePath();
-    const args = ['mcp', '--stdio'];
-    
-    console.log(`Starting engine: ${enginePath} ${args.join(' ')}`);
-
-    this.process = spawn(enginePath, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, INVEST_CONFIG_DIR: this.getConfigDir() },
-    });
-
-    this.process.stdout.on('data', (data) => {
-      this.handleResponse(data.toString());
-    });
-
-    this.process.stderr.on('data', (data) => {
-      console.error(`Engine stderr: ${data}`);
-    });
-
-    this.process.on('error', (err) => {
-      console.error('Engine process error:', err);
-      this.initialized = false;
-    });
-
-    this.process.on('exit', (code) => {
-      console.log(`Engine exited with code ${code}`);
-      this.initialized = false;
-    });
-
-    // Wait for initialization
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    this.initialized = true;
-  }
-
-  handleResponse(data) {
-    const lines = data.trim().split('\n');
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      try {
-        const response = JSON.parse(line);
-        if (response.id && this.pending.has(response.id)) {
-          const { resolve, reject } = this.pending.get(response.id);
-          this.pending.delete(response.id);
-          if (response.error) {
-            reject(new Error(response.error.message));
-          } else {
-            resolve(response.result);
-          }
-        }
-      } catch (e) {
-        console.error('Failed to parse response:', line, e);
-      }
-    }
-  }
-
-  async call(method, params = {}) {
-    if (!this.initialized) {
-      await this.start();
-    }
-
-    const id = ++this.requestId;
-    const request = { jsonrpc: '2.0', id, method, params };
-
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      
-      const message = JSON.stringify(request) + '\n';
-      this.process.stdin.write(message, (err) => {
-        if (err) {
-          this.pending.delete(id);
-          reject(err);
-        }
-      });
-
-      // Timeout after 60 seconds
-      setTimeout(() => {
-        if (this.pending.has(id)) {
-          this.pending.delete(id);
-          reject(new Error('Request timeout'));
-        }
-      }, 60000);
-    });
-  }
-
-  // Tool implementations
-  async status() {
-    return this.call('health_check');
-  }
-
-  async analyze(format = 'markdown', saveReport = true) {
-    return this.call('analyze', { format, save_report: saveReport });
-  }
-
-  async health() {
-    return this.call('health_check');
-  }
-
-  async portfolio(detail = false, account = null) {
-    return this.call('get_portfolio', { detail, account });
-  }
-
-  async market() {
-    return this.call('get_market_overview');
-  }
-
-  async signals(symbol = null, minStrength = 0.3) {
-    return this.call('generate_signals', { symbol, min_strength: minStrength });
-  }
-
-  async risk() {
-    return this.call('assess_risk');
-  }
-
-  async earnings(days = 7, holdingsOnly = true) {
-    return this.call('check_earnings', { days, holdings_only: holdingsOnly });
-  }
-
-  async screen(criteria = {}) {
-    return this.call('screen_stocks', criteria);
-  }
-
-  async buildPie(params) {
-    return this.call('build_pie', params);
-  }
-
-  async alerts(action, params = {}) {
-    return this.call('set_alert', { action, ...params });
-  }
-
-  async news(hours = 28, symbols = []) {
-    return this.call('get_news', { hours, symbols });
-  }
-
-  async brokerSync(broker = 'all', account = null) {
-    return this.call('sync_broker', { broker, account });
-  }
-
-  async placeOrder(params) {
-    return this.call('place_order', params);
-  }
-
-  async reports(limit = 10, read = false, format = 'markdown') {
-    return this.call('get_reports', { limit, read, format });
-  }
-
-  async watchlist(action, params = {}) {
-    return this.call('manage_watchlist', { action, ...params });
-  }
-
-  async config(action, key = null, value = null, broker = null) {
-    return this.call('config', { action, key, value, broker });
-  }
-
-  async init(params = {}) {
-    return this.call('init', params);
-  }
-
-  stop() {
-    if (this.process) {
-      this.process.kill();
-      this.process = null;
-      this.initialized = false;
-    }
+class PluginError extends Error {
+  constructor(code, message, hint) {
+    super(message);
+    this.name = 'PluginError';
+    this.code = code;
+    this.hint = hint || '';
   }
 }
 
-// Cindy plugin interface
-const connector = new InvestConnector();
+/* Text the engine returned, from either a plain string or MCP content blocks. */
+function engineText(response) {
+  if (response === undefined || response === null) return '';
+  if (typeof response === 'string') return response;
+  if (Array.isArray(response && response.content)) {
+    return response.content.map(function (block) {
+      return (block && block.text) || '';
+    }).join('\n');
+  }
+  return JSON.stringify(response, null, 2);
+}
 
-// Export for Cindy
-module.exports = {
-  name: 'invest-connector',
-  version: '0.1.0',
-  
-  async initialize(context) {
-    console.log('Invest Connector initializing...');
-    await connector.start();
-    console.log('Invest Connector ready');
-    return { success: true };
-  },
+async function callWorker(tool, args, budget, callId) {
+  const limits = budget || BUDGET.normal;
+  const response = await cindy.node.request({
+    method: tool,
+    params: args || {},
+    callId: callId,
+    cancelWithCall: Boolean(callId),
+    timeoutMs: limits.timeoutMs,
+    maxTotalMs: limits.maxTotalMs,
+  });
 
-  async shutdown() {
-    connector.stop();
-    return { success: true };
-  },
+  if (response && response.error) {
+    const error = response.error;
+    throw new PluginError('ENGINE_ERROR', error.message || JSON.stringify(error));
+  }
+  if (response && response.ok === false) {
+    const error = response.error || response;
+    throw new PluginError(error.code || 'ENGINE_ERROR', error.message || 'The engine reported a failure.');
+  }
+  // The host wraps the worker's JSON-RPC result as { ok: true, result }.
+  if (response && response.ok === true && 'result' in response) {
+    return engineText(response.result);
+  }
+  return engineText(response);
+}
 
-  // Tool handlers
-  async invest_status() {
-    return connector.status();
-  },
+async function runTool(toolName, args, callId) {
+  const budget = TOOLS[toolName];
+  if (!budget) {
+    throw new PluginError(
+      'UNKNOWN_TOOL',
+      'This plugin has no tool named "' + toolName + '".',
+      'Available: ' + Object.keys(TOOLS).join(', ') + '.'
+    );
+  }
+  return callWorker(toolName, args, budget, callId);
+}
 
-  async invest_analyze({ format = 'markdown', save_report = true }) {
-    return connector.analyze(format, save_report);
-  },
+cindy.onHostMessage(async function (msg) {
+  if (!msg || msg.type !== 'tool-call') return;
 
-  async invest_health() {
-    return connector.health();
-  },
+  const callId = msg.callId;
+  try {
+    const result = await runTool(msg.tool, msg.args || {}, callId);
+    cindy.send({ type: 'tool-result', callId: callId, ok: true, result: result });
+  } catch (err) {
+    const known = err instanceof PluginError;
+    cindy.send({
+      type: 'tool-result',
+      callId: callId,
+      ok: false,
+      errorCode: known ? err.code : 'INTERNAL',
+      message: (err && err.message) || 'Unexpected failure.',
+      hint: known ? err.hint : '',
+    });
+  }
+});
 
-  async invest_portfolio({ detail = false, account = null }) {
-    return connector.portfolio(detail, account);
-  },
+/* The settings page cannot call the worker itself, so it talks to this file
+ * over a BroadcastChannel. */
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
 
-  async invest_market() {
-    return connector.market();
-  },
+function reply(payload) {
+  if (channel) channel.postMessage(payload);
+}
 
-  async invest_signals({ symbol = null, min_strength = 0.3 }) {
-    return connector.signals(symbol, min_strength);
-  },
-
-  async invest_risk() {
-    return connector.risk();
-  },
-
-  async invest_earnings({ days = 7, holdings_only = true }) {
-    return connector.earnings(days, holdings_only);
-  },
-
-  async invest_screen(criteria) {
-    return connector.screen(criteria);
-  },
-
-  async invest_build_pie(params) {
-    return connector.buildPie(params);
-  },
-
-  async invest_alerts({ action = 'list', ...params }) {
-    return connector.alerts(action, params);
-  },
-
-  async invest_news({ hours = 28, symbols = [] }) {
-    return connector.news(hours, symbols);
-  },
-
-  async invest_broker_sync({ broker = 'all', account = null }) {
-    return connector.brokerSync(broker, account);
-  },
-
-  async invest_place_order(params) {
-    return connector.placeOrder(params);
-  },
-
-  async invest_reports({ limit = 10, read = false, format = 'markdown' }) {
-    return connector.reports(limit, read, format);
-  },
-
-  async invest_watchlist({ action = 'list', ...params }) {
-    return connector.watchlist(action, params);
-  },
-
-  async invest_config({ action = 'show', key = null, value = null, broker = null }) {
-    return connector.config(action, key, value, broker);
-  },
-
-  async invest_init(params) {
-    return connector.init(params);
-  },
-};
-
-// CLI support for standalone use
-if (require.main === module) {
-  const args = process.argv.slice(2);
-  const command = args[0] || 'help';
-
-  async function runCLI() {
-    await connector.start();
+if (channel) {
+  channel.onmessage = async function (event) {
+    const msg = event.data;
+    if (!msg || msg.type !== 'settings-request') return;
+    const reqId = msg.reqId;
 
     try {
-      let result;
-      switch (command) {
-        case 'analyze':
-          result = await connector.analyze(args[1] || 'markdown');
-          break;
-        case 'health':
-          result = await connector.health();
-          break;
-        case 'portfolio':
-          result = await connector.portfolio(args.includes('--detail'));
-          break;
-        case 'market':
-          result = await connector.market();
-          break;
-        case 'signals':
-          result = await connector.signals(args[1] || null);
-          break;
-        case 'risk':
-          result = await connector.risk();
-          break;
-        case 'earnings':
-          result = await connector.earnings(parseInt(args[1]) || 7);
-          break;
-        case 'build-pie':
-          result = await connector.buildPie({
-            risk_profile: args[1] || 'moderate',
-            max_stocks: parseInt(args[2]) || 20,
-            interactive: true,
-          });
-          break;
-        case 'alerts':
-          result = await connector.alerts(args[1] || 'list', {
-            symbol: args[2],
-            take_profit: args[3],
-            stop_loss: args[4],
-          });
-          break;
-        case 'sync':
-          result = await connector.brokerSync(args[1] || 'all');
-          break;
-        case 'reports':
-          result = await connector.reports(parseInt(args[1]) || 10);
-          break;
-        case 'init':
-          result = await connector.init({
-            data_dir: args[1],
-            brokers: args.slice(2),
-          });
-          break;
-        default:
-          console.log(`
-Invest Connector CLI
-
-Usage: invest <command> [options]
-
-Commands:
-  analyze [format]     Run full analysis (markdown|json|html)
-  health               Quick health check
-  portfolio [--detail] Show portfolio
-  market               Market overview
-  signals [symbol]     Generate signals
-  risk                 Risk assessment
-  earnings [days]      Upcoming earnings
-  build-pie <risk>     Build portfolio pie (conservative|moderate|aggressive)
-  alerts <action>      Manage alerts (set|list|check|remove)
-  sync [broker]        Sync with broker
-  reports [limit]      Show recent reports
-  init [dir] [brokers] Initialize configuration
-
-Examples:
-  invest analyze markdown
-  invest build-pie moderate 20
-  invest alerts set AAPL +500 -100
-  invest sync trading212
-  invest init ~/.invest-connector trading212 alpaca
-`);
+      if (msg.action === 'status') {
+        const status = await callWorker('invest_status', {}, BUDGET.fast);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, status: status });
+        return;
       }
-      console.log(result);
+      if (msg.action === 'health') {
+        const health = await callWorker('invest_health', {}, BUDGET.fast);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, health: health });
+        return;
+      }
+      if (msg.action === 'broker') {
+        const broker = (msg.args && msg.args.broker) || 'all';
+        const result = await callWorker('invest_broker_sync', { broker: broker }, BUDGET.normal);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
+        return;
+      }
+      reply({
+        type: 'settings-response',
+        reqId: reqId,
+        ok: false,
+        error: { code: 'UNKNOWN_ACTION', message: 'Unknown settings action: ' + msg.action },
+      });
     } catch (err) {
-      console.error('Error:', err.message);
-      process.exit(1);
-    } finally {
-      connector.stop();
+      reply({
+        type: 'settings-response',
+        reqId: reqId,
+        ok: false,
+        error: { code: err.code || 'INTERNAL', message: (err && err.message) || 'Unexpected failure.' },
+      });
     }
-  }
-
-  runCLI();
+  };
 }

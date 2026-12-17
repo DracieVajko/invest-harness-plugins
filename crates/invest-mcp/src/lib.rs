@@ -79,13 +79,24 @@ impl McpServer {
     async fn call_tool(&self, name: &str, args: Value) -> anyhow::Result<String> {
         match name {
             "analyze" => {
-                let result = self.engine.run_analysis().await?;
                 let format = args
                     .get("format")
                     .and_then(|v| v.as_str())
                     .unwrap_or("markdown");
+                if !matches!(format, "markdown" | "json" | "html") {
+                    anyhow::bail!(
+                        "Unknown report format '{}'. Use markdown, json or html.",
+                        format
+                    );
+                }
+                let save = args
+                    .get("save_report")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let result = self.engine.run_analysis_with(save).await?;
                 match format {
                     "json" => Ok(serde_json::to_string_pretty(&result)?),
+                    "html" => Ok(format_report_html(&result.report)),
                     _ => Ok(format_report(&result.report)),
                 }
             }
@@ -141,6 +152,15 @@ impl McpServer {
                     "\n  Breadth: {} advancing / {} declining",
                     m.market_breadth.advancing, m.market_breadth.declining
                 ));
+                if !m.sector_performance.is_empty() {
+                    let mut sectors: Vec<String> = m
+                        .sector_performance
+                        .iter()
+                        .map(|(name, change)| format!("{} {:+.2}%", name, change))
+                        .collect();
+                    sectors.sort();
+                    out.push_str(&format!("\n  Sectors: {}", sectors.join(", ")));
+                }
                 Ok(out)
             }
             "generate_signals" => {
@@ -148,12 +168,29 @@ impl McpServer {
                 let m = self.engine.market_data.fetch_snapshot(&p).await?;
                 let signals = self.engine.signal_engine.generate(&p, &m).await?;
                 let symbol = args.get("symbol").and_then(|v| v.as_str());
+                let min_strength = args
+                    .get("min_strength")
+                    .and_then(|v| v.as_f64())
+                    .and_then(|f| Decimal::try_from(f).ok())
+                    .unwrap_or(Decimal::ZERO);
                 let filtered: Vec<_> = signals
                     .into_iter()
                     .filter(|s| symbol.map(|sym| s.symbol == sym).unwrap_or(true))
+                    .filter(|s| s.strength >= min_strength)
                     .collect();
                 if filtered.is_empty() {
-                    return Ok("No signals generated.".into());
+                    return Ok(match symbol {
+                        Some(sym) if !p.positions.contains_key(sym) => format!(
+                            "{} is not in the portfolio. Signals are generated from held positions; sync a broker or add a position first.",
+                            sym
+                        ),
+                        Some(sym) => format!(
+                            "No signals for {} at or above {:.0}% strength.",
+                            sym,
+                            min_strength * Decimal::from(100)
+                        ),
+                        None => "No signals generated.".into(),
+                    });
                 }
                 Ok(filtered
                     .iter()
@@ -184,8 +221,10 @@ impl McpServer {
             }
             "check_earnings" => {
                 let p = self.engine.portfolio.refresh().await?;
-                let events = self.engine.earnings_tracker.check_upcoming(&p).await?;
+                let mut events = self.engine.earnings_tracker.check_upcoming(&p).await?;
                 let days = args.get("days").and_then(|v| v.as_u64()).unwrap_or(7);
+                let cutoff = chrono::Utc::now() + chrono::Duration::days(days as i64);
+                events.retain(|e| e.date <= cutoff);
                 if events.is_empty() {
                     return Ok(format!("No upcoming earnings in {} days.", days));
                 }
@@ -205,9 +244,41 @@ impl McpServer {
             }
             "get_reports" => {
                 let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
-                let runs = self.engine.storage.get_recent_runs(limit).await?;
+                let read = args.get("read").and_then(|v| v.as_bool()).unwrap_or(false);
+                let format = args
+                    .get("format")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("markdown");
+                let runs = self
+                    .engine
+                    .storage
+                    .get_recent_runs(if read { 1 } else { limit })
+                    .await?;
                 if runs.is_empty() {
                     return Ok("No reports found.".into());
+                }
+                if read {
+                    let run = &runs[0];
+                    let header = format!(
+                        "Report {} | {} | {}",
+                        run.id,
+                        run.started_at.format("%Y-%m-%d %H:%M"),
+                        run.completed_at.format("%H:%M:%S")
+                    );
+                    let parsed = serde_json::from_str::<invest_core::Report>(&run.report_json);
+                    return Ok(match (format, parsed) {
+                        ("json", _) => format!("{}\n\n{}", header, run.report_json),
+                        ("html", Ok(report)) => {
+                            format!("<p>{}</p>\n{}", escape_html(&header), format_report_html(&report))
+                        }
+                        ("html", Err(_)) => format!(
+                            "<p>{}</p>\n<pre>{}</pre>",
+                            escape_html(&header),
+                            escape_html(&run.report_json)
+                        ),
+                        (_, Ok(report)) => format!("{}\n\n{}", header, format_report(&report)),
+                        (_, Err(_)) => format!("{}\n\n{}", header, run.report_json),
+                    });
                 }
                 Ok(runs
                     .iter()
@@ -223,21 +294,58 @@ impl McpServer {
                     .join("\n"))
             }
             "sync_broker" => {
-                let positions = self.engine.broker_manager.sync_portfolio().await?;
-                let mut out = format!("Synced {} positions", positions.len());
-                for (sym, pos) in &positions {
-                    out.push_str(&format!(
-                        "\n  {}: {} @ ${:.2} = ${:.2}",
-                        sym, pos.quantity, pos.current_price, pos.market_value
-                    ));
+                let broker = args.get("broker").and_then(|v| v.as_str()).unwrap_or("all");
+                let names = if broker == "all" {
+                    self.engine.broker_manager.names()
+                } else {
+                    vec![broker.to_string()]
+                };
+                if names.is_empty() {
+                    anyhow::bail!("No broker configured");
                 }
-                Ok(out)
+                let mut out = String::new();
+                let mut total = 0usize;
+                let mut checked = 0usize;
+                let mut failures = 0usize;
+                for name in names {
+                    checked += 1;
+                    match self.engine.broker_manager.sync_broker(&name).await {
+                        Ok(positions) => {
+                            total += positions.len();
+                            out.push_str(&format!("\n[{}] {} positions", name, positions.len()));
+                            for (sym, pos) in &positions {
+                                out.push_str(&format!(
+                                    "\n  {}: {} @ ${:.2} = ${:.2}",
+                                    sym, pos.quantity, pos.current_price, pos.market_value
+                                ));
+                            }
+                        }
+                        Err(e) if broker == "all" => {
+                            failures += 1;
+                            out.push_str(&format!("\n[{}] failed: {}", name, e));
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(format!(
+                    "Synced {} positions from {} broker(s), {} failed:{}",
+                    total,
+                    checked,
+                    failures,
+                    out
+                ))
             }
             "build_pie" => {
                 let risk = args
                     .get("risk_profile")
                     .and_then(|v| v.as_str())
                     .unwrap_or("moderate");
+                if !matches!(risk, "conservative" | "moderate" | "aggressive") {
+                    anyhow::bail!(
+                        "Unknown risk profile '{}'. Use conservative, moderate or aggressive.",
+                        risk
+                    );
+                }
                 let max_stocks = args
                     .get("max_stocks")
                     .and_then(|v| v.as_u64())
@@ -317,6 +425,40 @@ impl McpServer {
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
+            "list_alerts" => {
+                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
+                let mut rules = store.list().await;
+                rules.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+                if rules.is_empty() {
+                    return Ok("No alert rules set.".into());
+                }
+                Ok(rules
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{} | TP {:?} | SL {:?} | trailing {:?}% | {}",
+                            r.symbol,
+                            r.take_profit,
+                            r.stop_loss,
+                            r.trailing_stop_pct,
+                            if r.enabled { "enabled" } else { "disabled" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "remove_alert" => {
+                let symbol = args
+                    .get("symbol")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| anyhow::anyhow!("symbol required"))?;
+                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
+                if store.remove(symbol).await {
+                    Ok(format!("Alert removed for {}.", symbol))
+                } else {
+                    Ok(format!("No alert rule for {}.", symbol))
+                }
+            }
             "get_news" => {
                 let hours = args.get("hours").and_then(|v| v.as_u64()).unwrap_or(28) as u32;
                 let mut syms: Vec<String> = args
@@ -363,7 +505,7 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "analyze",
             "description": "Run a full investment analysis cycle and generate a report",
-            "inputSchema": { "type": "object", "properties": { "format": { "type": "string", "enum": ["markdown", "json"], "default": "markdown" } } }
+            "inputSchema": { "type": "object", "properties": { "format": { "type": "string", "enum": ["markdown", "json", "html"], "default": "markdown" }, "save_report": { "type": "boolean", "default": true } } }
         }),
         json!({
             "name": "health_check",
@@ -382,8 +524,8 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "generate_signals",
-            "description": "Generate trading signals for portfolio or a specific symbol",
-            "inputSchema": { "type": "object", "properties": { "symbol": { "type": "string" } } }
+            "description": "Generate trading signals from held positions, optionally filtered to one symbol and a minimum strength",
+            "inputSchema": { "type": "object", "properties": { "symbol": { "type": "string" }, "min_strength": { "type": "number", "default": 0.3 } } }
         }),
         json!({
             "name": "assess_risk",
@@ -397,13 +539,13 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_reports",
-            "description": "List recent analysis reports",
-            "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "default": 10 } } }
+            "description": "List recent analysis reports, or read the latest one with read=true",
+            "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "default": 10 }, "read": { "type": "boolean", "default": false }, "format": { "type": "string", "enum": ["markdown", "json", "html"], "default": "markdown" } } }
         }),
         json!({
             "name": "sync_broker",
-            "description": "Sync positions from the configured broker account",
-            "inputSchema": { "type": "object", "properties": {} }
+            "description": "Sync positions from broker accounts: one named broker, or all of them",
+            "inputSchema": { "type": "object", "properties": { "broker": { "type": "string", "enum": ["trading212", "alpaca", "ibkr", "all"], "default": "all" } } }
         }),
         json!({
             "name": "build_pie",
@@ -438,6 +580,16 @@ fn tool_definitions() -> Vec<Value> {
             "name": "check_alerts",
             "description": "Check all alert rules against current positions and report triggered boundaries",
             "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "list_alerts",
+            "description": "List the alert rules that are configured",
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+        json!({
+            "name": "remove_alert",
+            "description": "Remove the alert rule for one symbol",
+            "inputSchema": { "type": "object", "properties": { "symbol": { "type": "string" } }, "required": ["symbol"] }
         }),
         json!({
             "name": "get_news",
@@ -498,4 +650,131 @@ fn format_report(report: &invest_core::Report) -> String {
         }
     }
     md
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Standalone HTML rendering of a report, styled inline so it can be saved or
+/// previewed as is.
+fn format_report_html(report: &invest_core::Report) -> String {
+    let generated = report.generated_at.format("%Y-%m-%d %H:%M UTC").to_string();
+    let mut h = String::new();
+    h.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n");
+    h.push_str(&format!(
+        "<title>Investment Report - {}</title>\n",
+        escape_html(&generated)
+    ));
+    h.push_str("<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#1a1a1a;line-height:1.45}h1{font-size:1.5rem}h2{margin-top:1.8rem;border-bottom:1px solid #ddd;padding-bottom:.3rem;font-size:1.15rem}table{border-collapse:collapse;width:100%;margin:.5rem 0}th,td{border:1px solid #ddd;padding:.35rem .5rem;text-align:left;font-size:.9rem}th{background:#f5f5f5}dl{display:grid;grid-template-columns:max-content 1fr;gap:.2rem 1rem;margin:.4rem 0}dt{color:#555}.muted{color:#777;font-size:.85rem}</style>\n");
+    h.push_str("</head><body>\n");
+    h.push_str(&format!(
+        "<h1>Investment Report</h1>\n<p class=\"muted\">Generated {} &middot; Run {}</p>\n",
+        escape_html(&generated),
+        escape_html(&report.id)
+    ));
+
+    let ps = &report.portfolio_summary;
+    h.push_str("<h2>Portfolio</h2>\n<dl>\n");
+    for (label, value) in [
+        ("Total", format!("${:.2}", ps.total_value)),
+        ("Cash", format!("${:.2}", ps.cash)),
+        ("Invested", format!("${:.2}", ps.invested)),
+        ("Unrealized P&L", format!("${:+.2}", ps.unrealized_pnl)),
+        ("Day change", format!("${:+.2} ({:+.2}%)", ps.day_change, ps.day_change_pct)),
+        ("Positions", ps.positions_count.to_string()),
+    ] {
+        h.push_str(&format!(
+            "<dt>{}</dt><dd>{}</dd>\n",
+            label,
+            escape_html(&value)
+        ));
+    }
+    h.push_str("</dl>\n");
+
+    if !ps.top_holdings.is_empty() {
+        h.push_str("<h2>Top Holdings</h2>\n<table>\n<tr><th>Symbol</th><th>Value</th><th>Weight</th><th>P&amp;L</th><th>P&amp;L %</th></tr>\n");
+        for hold in &ps.top_holdings {
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>${:.2}</td><td>{:.1}%</td><td>${:+.2}</td><td>{:+.2}%</td></tr>\n",
+                escape_html(&hold.symbol),
+                hold.market_value,
+                hold.weight_pct,
+                hold.unrealized_pnl,
+                hold.unrealized_pnl_pct
+            ));
+        }
+        h.push_str("</table>\n");
+    }
+
+    h.push_str("<h2>Signals</h2>\n");
+    if report.signals.is_empty() {
+        h.push_str("<p class=\"muted\">No signals.</p>\n");
+    } else {
+        h.push_str("<table>\n<tr><th>Symbol</th><th>Type</th><th>Source</th><th>Strength</th><th>Confidence</th><th>Rationale</th></tr>\n");
+        for sig in &report.signals {
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.0}%</td><td>{:.0}%</td><td>{}</td></tr>\n",
+                escape_html(&sig.symbol),
+                escape_html(&sig.signal_type),
+                escape_html(&sig.source),
+                sig.strength * Decimal::from(100),
+                sig.confidence * Decimal::from(100),
+                escape_html(&sig.rationale)
+            ));
+        }
+        h.push_str("</table>\n");
+    }
+
+    let ra = &report.risk_assessment;
+    h.push_str("<h2>Risk</h2>\n<dl>\n");
+    for (label, value) in [
+        ("Score", format!("{:.1}/100", ra.portfolio_risk_score)),
+        ("Max position", format!("{:.1}%", ra.max_position_risk)),
+        ("Sector concentration", format!("{:.1}%", ra.sector_concentration)),
+        ("VaR 95% 1d", format!("${:.2}", ra.var_95_1d)),
+        ("Liquidity", format!("{:.1}/100", ra.liquidity_score)),
+    ] {
+        h.push_str(&format!("<dt>{}</dt><dd>{}</dd>\n", label, escape_html(&value)));
+    }
+    h.push_str("</dl>\n");
+
+    if !report.decisions.is_empty() {
+        h.push_str("<h2>Decisions</h2>\n<table>\n<tr><th>Symbol</th><th>Action</th><th>Qty</th><th>Price</th><th>Priority</th><th>Rationale</th></tr>\n");
+        for dec in &report.decisions {
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>${:.2}</td><td>{}</td><td>{}</td></tr>\n",
+                escape_html(&dec.symbol),
+                escape_html(&dec.action),
+                dec.quantity,
+                dec.estimated_price,
+                dec.priority,
+                escape_html(&dec.rationale)
+            ));
+        }
+        h.push_str("</table>\n");
+    }
+
+    if !report.earnings_calendar.is_empty() {
+        h.push_str("<h2>Upcoming Earnings</h2>\n<table>\n<tr><th>Symbol</th><th>Name</th><th>Date</th><th>Estimate</th></tr>\n");
+        for event in &report.earnings_calendar {
+            h.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                escape_html(&event.symbol),
+                escape_html(&event.name),
+                event.date.format("%Y-%m-%d"),
+                event
+                    .estimate
+                    .map(|value| escape_html(&value.to_string()))
+                    .unwrap_or_else(|| "&mdash;".into())
+            ));
+        }
+        h.push_str("</table>\n");
+    }
+
+    h.push_str("</body></html>\n");
+    h
 }

@@ -440,6 +440,33 @@
   </div>
 
   <script>
+    // The settings page cannot call the worker or the network itself: it asks
+    // main.js over a BroadcastChannel, and main.js forwards to the engine.
+    const channel = new BroadcastChannel('invest-connector');
+    const pending = new Map();
+    let requestSeq = 0;
+
+    channel.onmessage = (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'settings-response') return;
+      const waiter = pending.get(msg.reqId);
+      if (!waiter) return;
+      pending.delete(msg.reqId);
+      if (msg.ok) waiter.resolve(msg);
+      else waiter.reject(new Error((msg.error && msg.error.message) || 'Request failed'));
+    };
+
+    function request(action, args) {
+      const reqId = String(++requestSeq);
+      return new Promise((resolve, reject) => {
+        pending.set(reqId, { resolve, reject });
+        channel.postMessage({ type: 'settings-request', reqId, action, args });
+        setTimeout(() => {
+          if (pending.delete(reqId)) reject(new Error('The engine did not answer in time.'));
+        }, 60000);
+      });
+    }
+
     // Tab switching
     document.querySelectorAll('.tab').forEach(tab => {
       tab.addEventListener('click', () => {
@@ -456,15 +483,11 @@
       document.getElementById(broker + 'Enabled').checked = enabled;
     }
 
-    // Load config on startup
+    // Engine settings live in config.yaml; this page can read status and test
+    // connections, but it cannot rewrite the engine configuration yet.
     async function loadConfig() {
-      try {
-        const response = await fetch('cindy://plugin/invest-connector/config', { method: 'POST', body: JSON.stringify({ action: 'show' }) });
-        const config = await response.json();
-        applyConfig(config);
-      } catch (e) {
-        console.log('Using defaults');
-      }
+      document.getElementById('engineStatus').textContent =
+        'Engine settings: edit config.yaml in %APPDATA%\\invest-connector or use the invest CLI.';
       checkStatus();
     }
 
@@ -503,7 +526,7 @@
       try {
         const result = await connector.invest_status();
         document.getElementById('engineStatus').className = 'status ok';
-        document.getElementById('engineStatus').textContent = '✅ Engine connected: ' + JSON.stringify(result);
+        document.getElementById('engineStatus').textContent = '✅ Engine connected: ' + (result.status || 'ok');
       } catch (e) {
         document.getElementById('engineStatus').className = 'status error';
         document.getElementById('engineStatus').textContent = '❌ Engine not connected: ' + e.message;
@@ -511,77 +534,63 @@
     }
 
     async function initConfig() {
-      const dataDir = document.getElementById('dataDir').value || '';
-      const brokers = [];
-      if (document.getElementById('t212Enabled').checked) brokers.push('trading212');
-      if (document.getElementById('alpacaEnabled').checked) brokers.push('alpaca');
-      if (document.getElementById('ibkrEnabled').checked) brokers.push('ibkr');
-      
-      const result = await connector.invest_init({ data_dir: dataDir, brokers, generate_keys: true });
-      alert('Initialization complete: ' + JSON.stringify(result));
-      checkStatus();
+      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI to initialize.');
     }
 
     async function generateKeys() {
-      const result = await connector.invest_config({ action: 'generate_keys' });
-      alert('Keys generated: ' + JSON.stringify(result));
+      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml or run the invest CLI to generate keys.');
     }
 
     async function testConnection() {
-      const result = await connector.invest_health();
-      alert('Health check: ' + JSON.stringify(result));
+      try {
+        const health = await connector.invest_health();
+        alert('Engine health:\n\n' + health);
+      } catch (e) {
+        alert('Health check failed: ' + e.message);
+      }
     }
 
     async function saveBrokers() {
-      // Collect broker configs and save
-      alert('Broker config saved (implementation needed)');
+      alert('Broker keys are not saved from this page yet. Put them in %APPDATA%\\invest-connector\\config.yaml.');
     }
 
     async function testAllBrokers() {
+      const lines = [];
       for (const broker of ['trading212', 'alpaca', 'ibkr']) {
-        if (document.getElementById(broker + 'Enabled').checked) {
-          try {
-            const result = await connector.invest_broker_sync({ broker });
-            console.log(broker + ': ' + result);
-          } catch (e) {
-            console.error(broker + ' failed: ' + e);
-          }
+        if (!document.getElementById(broker + 'Enabled').checked) continue;
+        try {
+          lines.push(broker + ': ' + (await connector.invest_broker_sync({ broker })));
+        } catch (e) {
+          lines.push(broker + ': failed - ' + e.message);
         }
       }
-      alert('Connection tests complete - check console');
+      alert(lines.length ? lines.join('\n\n') : 'No broker is enabled.');
     }
 
     async function saveAdvanced() {
-      alert('Advanced settings saved (implementation needed)');
+      alert('Not available from this page yet. Edit %APPDATA%\\invest-connector\\config.yaml.');
     }
 
     function resetAdvanced() {
       if (confirm('Reset all advanced settings to defaults?')) {
-        // Reset form
         alert('Reset to defaults');
       }
     }
 
-    // Stub for Cindy plugin communication
+    // Real bridge to the plugin; nothing here invents an answer.
     const connector = {
-      async invest_status() { return { status: 'ok', engine: 'running' }; },
-      async invest_analyze(params) { return '# Analysis Report\n\nGenerated successfully'; },
-      async invest_health() { return { portfolio_value: 10000, positions_count: 5, market_data_fresh: true, connectivity_ok: true }; },
-      async invest_portfolio(params) { return 'Portfolio: $10,000 | 5 positions'; },
-      async invest_market() { return 'SPY: +0.5% | QQQ: +0.8% | VIX: 15.2'; },
-      async invest_signals(params) { return 'AAPL BUY 75% - RSI oversold'; },
-      async invest_risk() { return 'Risk Score: 45/100 | VaR: $234 | Max Pos: 8.2%'; },
-      async invest_earnings(params) { return 'No upcoming earnings in 7 days'; },
-      async invest_screen(params) { return 'Screened 150 stocks, top 5: AAPL, MSFT, NVDA, GOOGL, AMZN'; },
-      async invest_build_pie(params) { return 'Pie Builder: Risk=' + params.risk_profile + ', Max=' + params.max_stocks; },
-      async invest_alerts(params) { return 'Alerts: ' + params.action; },
-      async invest_news(params) { return 'News fetched for ' + (params.symbols?.join(', ') || 'portfolio'); },
-      async invest_broker_sync(params) { return 'Synced ' + params.broker + ': 10 positions'; },
-      async invest_place_order(params) { return 'Order placed (paper): ' + params.side + ' ' + params.quantity + ' ' + params.symbol; },
-      async invest_reports(params) { return 'Recent reports: run_001, run_002, run_003'; },
-      async invest_watchlist(params) { return 'Watchlist ' + params.action; },
-      async invest_config(params) { return 'Config ' + params.action; },
-      async invest_init(params) { return 'Initialized at ' + params.data_dir; },
+      async invest_status() {
+        const reply = await request('status');
+        return { status: reply.status };
+      },
+      async invest_health() {
+        const reply = await request('health');
+        return reply.health;
+      },
+      async invest_broker_sync(params) {
+        const reply = await request('broker', params);
+        return reply.result;
+      },
     };
 
     // Initialize
