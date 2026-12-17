@@ -4,7 +4,7 @@ Portfolio assistant delivered to **agent harnesses**: a Cindy plugin and an MCP 
 
 Part of the Invest family:
 
-- [invest-standalone](../invest-standalone) - the standalone CLI app
+- [Trading212-AI-Assistant](https://github.com/DracieVajko/Trading212-AI-Assistant) - the standalone portfolio app
 - **invest-harness-plugins** (this repo) - Cindy plugin + MCP servers
 
 ## What's inside
@@ -59,7 +59,11 @@ cargo audit
 
 ## Configuration
 
-Shared with the standalone app: `invest init` in the [standalone repo](../invest-standalone) writes the config to your user profile.
+The engine config is YAML, passed with `--config` (default: `./config.yaml`,
+merged over safe defaults). Environment overrides use the `INVEST__` prefix
+(double underscore for nesting), e.g. `INVEST__TRADING__PAPER_TRADING=false`.
+Broker API keys belong in the OS keyring (macOS Keychain, Windows Credential
+Manager, Linux Secret Service).
 
 ## License
 

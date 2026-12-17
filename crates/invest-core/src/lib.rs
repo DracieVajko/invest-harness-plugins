@@ -1359,9 +1359,9 @@ impl TechnicalGen {
         let mut e = Vec::new();
         let first = v[..per].iter().sum::<Decimal>() / Decimal::from(per);
         e.push(first);
-        for value in v.iter().skip(per) {
+        for item in &v[per..] {
             let prev = *e.last().unwrap();
-            e.push((*value - prev) * mult + prev);
+            e.push((*item - prev) * mult + prev);
         }
         Ok(e)
     }
