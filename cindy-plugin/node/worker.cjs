@@ -264,6 +264,19 @@ class InvestWorker {
     });
 
     this.engineProcess.stdout.on('data', (data) => this.handleResponse(data.toString()));
+    // MCP requires initialize before tools/call; the id 0 reply is ignored.
+    this.engineProcess.stdin.write(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 0,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'invest-connector-worker', version: '0.1.0' },
+        },
+      }) + '\n'
+    );
 
     this.engineProcess.stderr.on('data', (data) => {
       console.error(`[InvestWorker] engine: ${data}`);
@@ -283,7 +296,6 @@ class InvestWorker {
       this.pending.clear();
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
     this.initialized = true;
   }
 
@@ -356,82 +368,92 @@ class InvestWorker {
   }
 }
 
-const worker = new InvestWorker();
+module.exports = { parseYaml, dumpYaml, startWorker };
 
-// --- Cindy JSON-RPC stdio loop ---
-let buffer = '';
-process.stdin.on('data', (chunk) => {
-  buffer += chunk.toString();
-  const lines = buffer.split('\n');
-  buffer = lines.pop() || '';
-  for (const line of lines) {
-    if (line.trim()) handleRequest(line);
-  }
-});
-
-async function handleRequest(line) {
-  worker.inflight++;
-  try {
-    await handleRequestInner(line);
-  } finally {
-    worker.inflight--;
-    worker.maybeExit();
-  }
+// Start on load: the Cindy host may either spawn this file or require() it.
+// Tests set INVEST_WORKER_NO_AUTOSTART=1 to import the YAML helpers only.
+if (process.env.INVEST_WORKER_NO_AUTOSTART !== '1') {
+  startWorker();
 }
 
-async function handleRequestInner(line) {
-  let request;
-  try {
-    request = JSON.parse(line);
-  } catch (e) {
-    sendResponse(null, null, { code: -32700, message: `parse error: ${e.message}` });
-    return;
+function startWorker() {
+  const worker = new InvestWorker();
+
+  // --- Cindy JSON-RPC stdio loop ---
+  let buffer = '';
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk.toString();
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      if (line.trim()) handleRequest(line);
+    }
+  });
+
+  async function handleRequest(line) {
+    worker.inflight++;
+    try {
+      await handleRequestInner(line);
+    } finally {
+      worker.inflight--;
+      worker.maybeExit();
+    }
   }
 
-  const { id, method, params } = request;
-  if (!method) {
-    sendResponse(id, null, { code: -32600, message: 'invalid request: method required' });
-    return;
+  async function handleRequestInner(line) {
+    let request;
+    try {
+      request = JSON.parse(line);
+    } catch (e) {
+      sendResponse(null, null, { code: -32700, message: `parse error: ${e.message}` });
+      return;
+    }
+
+    const { id, method, params } = request;
+    if (!method) {
+      sendResponse(id, null, { code: -32600, message: 'invalid request: method required' });
+      return;
+    }
+
+    // Config read/write are handled directly by the worker (fs access),
+    // not forwarded to the Rust engine.
+    if (method === 'config_read') {
+      const result = await worker.readConfig();
+      sendResponse(id, result);
+      return;
+    }
+    if (method === 'config_write') {
+      const result = await worker.writeConfig(params || {});
+      sendResponse(id, result);
+      return;
+    }
+
+    const mapped = TOOL_MAP[method];
+    if (!mapped) {
+      sendResponse(id, null, { code: -32601, message: `unknown tool: ${method}` });
+      return;
+    }
+
+    const engineMethod = typeof mapped === 'function' ? mapped(params) : mapped;
+
+    try {
+      const result = await worker.call(engineMethod, params || {});
+      sendResponse(id, result);
+    } catch (e) {
+      sendResponse(id, null, { code: -32603, message: e.message });
+    }
   }
 
-  // Config read/write are handled directly by the worker (fs access),
-  // not forwarded to the Rust engine.
-  if (method === 'config_read') {
-    const result = await worker.readConfig();
-    sendResponse(id, result);
-    return;
-  }
-  if (method === 'config_write') {
-    const result = await worker.writeConfig(params || {});
-    sendResponse(id, result);
-    return;
+  function sendResponse(id, result, error) {
+    const response = { jsonrpc: '2.0', id };
+    if (error) response.error = error; else response.result = result;
+    process.stdout.write(JSON.stringify(response) + '\n');
   }
 
-  const mapped = TOOL_MAP[method];
-  if (!mapped) {
-    sendResponse(id, null, { code: -32601, message: `unknown tool: ${method}` });
-    return;
-  }
+  process.stdin.on('end', () => { worker.stdinClosed = true; worker.maybeExit(); });
 
-  const engineMethod = typeof mapped === 'function' ? mapped(params) : mapped;
+  process.on('SIGTERM', () => { worker.stop(); process.exit(0); });
+  process.on('SIGINT', () => { worker.stop(); process.exit(0); });
 
-  try {
-    const result = await worker.call(engineMethod, params || {});
-    sendResponse(id, result);
-  } catch (e) {
-    sendResponse(id, null, { code: -32603, message: e.message });
-  }
+  console.error('[InvestWorker] ready');
 }
-
-function sendResponse(id, result, error) {
-  const response = { jsonrpc: '2.0', id };
-  if (error) response.error = error; else response.result = result;
-  process.stdout.write(JSON.stringify(response) + '\n');
-}
-
-process.stdin.on('end', () => { worker.stdinClosed = true; worker.maybeExit(); });
-
-process.on('SIGTERM', () => { worker.stop(); process.exit(0); });
-process.on('SIGINT', () => { worker.stop(); process.exit(0); });
-
-console.error('[InvestWorker] ready');

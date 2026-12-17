@@ -59,7 +59,9 @@ function engineText(response) {
   return JSON.stringify(response, null, 2);
 }
 
-async function callWorker(tool, args, budget, callId) {
+/* Send one worker request and unwrap the host envelope. Returns the worker's
+ * raw JSON-RPC result; callers choose whether to textify it. */
+async function requestWorker(tool, args, budget, callId) {
   const limits = budget || BUDGET.normal;
   const response = await cindy.node.request({
     method: tool,
@@ -80,9 +82,13 @@ async function callWorker(tool, args, budget, callId) {
   }
   // The host wraps the worker's JSON-RPC result as { ok: true, result }.
   if (response && response.ok === true && 'result' in response) {
-    return engineText(response.result);
+    return response.result;
   }
-  return engineText(response);
+  return response;
+}
+
+async function callWorker(tool, args, budget, callId) {
+  return engineText(await requestWorker(tool, args, budget, callId));
 }
 
 /* Worker results arrive either already parsed or as a JSON string depending
@@ -98,32 +104,6 @@ function parseWorkerJson(raw) {
     }
   }
   return {};
-}
-
-/* Raw worker result: JSON-RPC result object, not the textified engine reply. */
-async function callWorkerRaw(tool, args, budget, callId) {
-  const limits = budget || BUDGET.normal;
-  const response = await cindy.node.request({
-    method: tool,
-    params: args || {},
-    callId: callId,
-    cancelWithCall: Boolean(callId),
-    timeoutMs: limits.timeoutMs,
-    maxTotalMs: limits.maxTotalMs,
-  });
-
-  if (response && response.error) {
-    const error = response.error;
-    throw new PluginError('ENGINE_ERROR', error.message || JSON.stringify(error));
-  }
-  if (response && response.ok === false) {
-    const error = response.error || response;
-    throw new PluginError(error.code || 'ENGINE_ERROR', error.message || 'The engine reported a failure.');
-  }
-  if (response && response.ok === true && 'result' in response) {
-    return response.result;
-  }
-  return response;
 }
 
 async function runTool(toolName, args, callId) {
@@ -195,13 +175,13 @@ if (channel) {
         return;
       }
       if (msg.action === 'config_read') {
-        const raw = await callWorkerRaw('config_read', {}, BUDGET.fast);
+        const raw = await requestWorker('config_read', {}, BUDGET.fast);
         const result = parseWorkerJson(raw);
         reply({ type: 'settings-response', reqId: reqId, ok: true, config: (result && result.config) || {} });
         return;
       }
       if (msg.action === 'config_write') {
-        const raw = await callWorkerRaw('config_write', msg.args || {}, BUDGET.fast);
+        const raw = await requestWorker('config_write', msg.args || {}, BUDGET.fast);
         const result = parseWorkerJson(raw);
         const ok = !!(result && result.ok !== false);
         reply({ type: 'settings-response', reqId: reqId, ok: ok, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } });

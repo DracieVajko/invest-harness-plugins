@@ -50,6 +50,13 @@ impl McpServer {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tool_definitions() })),
             "tools/call" => {
+                if !self.initialized {
+                    return Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": -32002, "message": "Server not initialized" }
+                    }));
+                }
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params
                     .get("arguments")
@@ -225,10 +232,12 @@ impl McpServer {
             }
             "check_earnings" => {
                 let p = self.engine.portfolio.refresh().await?;
-                let mut events = self.engine.earnings_tracker.check_upcoming(&p).await?;
                 let days = args.get("days").and_then(|v| v.as_u64()).unwrap_or(7);
-                let cutoff = chrono::Utc::now() + chrono::Duration::days(days as i64);
-                events.retain(|e| e.date <= cutoff);
+                let events = self
+                    .engine
+                    .earnings_tracker
+                    .check_upcoming(&p, days as u32)
+                    .await?;
                 if events.is_empty() {
                     return Ok(format!("No upcoming earnings in {} days.", days));
                 }
@@ -610,50 +619,7 @@ fn tool_definitions() -> Vec<Value> {
 }
 
 fn format_report(report: &invest_core::Report) -> String {
-    let mut md = String::new();
-    md.push_str(&format!(
-        "# Investment Report - {}\n\n**Run ID:** {}\n\n",
-        report.generated_at.format("%Y-%m-%d %H:%M UTC"),
-        report.id
-    ));
-    let ps = &report.portfolio_summary;
-    md.push_str(&format!("## Portfolio\n- Total: ${:.2}\n- Cash: ${:.2}\n- Invested: ${:.2}\n- Unrealized P&L: ${:+.2}\n- Day Change: ${:+.2} ({:+.2}%)\n- Positions: {}\n\n", ps.total_value, ps.cash, ps.invested, ps.unrealized_pnl, ps.day_change, ps.day_change_pct, ps.positions_count));
-    md.push_str(
-        "### Top Holdings\n| Symbol | Value | Weight | P&L | P&L % |\n|---|---|---|---|---|\n",
-    );
-    for h in &ps.top_holdings {
-        md.push_str(&format!(
-            "| {} | ${:.2} | {:.1}% | ${:+.2} | {:+.2}% |\n",
-            h.symbol, h.market_value, h.weight_pct, h.unrealized_pnl, h.unrealized_pnl_pct
-        ));
-    }
-    md.push_str("\n## Signals\n| Symbol | Type | Source | Strength | Confidence | Rationale |\n|---|---|---|---|---|---|\n");
-    for s in &report.signals {
-        md.push_str(&format!(
-            "| {} | {} | {} | {:.0}% | {:.0}% | {} |\n",
-            s.symbol,
-            s.signal_type,
-            s.source,
-            s.strength * rust_decimal::Decimal::from(100),
-            s.confidence * rust_decimal::Decimal::from(100),
-            s.rationale
-        ));
-    }
-    let ra = &report.risk_assessment;
-    md.push_str(&format!(
-        "\n## Risk\n- Score: {:.1}/100\n- Max Position: {:.1}%\n- VaR 95% 1d: ${:.2}\n",
-        ra.portfolio_risk_score, ra.max_position_risk, ra.var_95_1d
-    ));
-    if !report.decisions.is_empty() {
-        md.push_str("\n## Decisions\n| Symbol | Action | Qty | Price | Priority | Rationale |\n|---|---|---|---|---|---|\n");
-        for d in &report.decisions {
-            md.push_str(&format!(
-                "| {} | {} | {} | ${:.2} | {} | {} |\n",
-                d.symbol, d.action, d.quantity, d.estimated_price, d.priority, d.rationale
-            ));
-        }
-    }
-    md
+    invest_core::ReportGenerator::render_markdown(report)
 }
 
 fn escape_html(text: &str) -> String {
@@ -663,8 +629,6 @@ fn escape_html(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Standalone HTML rendering of a report, styled inline so it can be saved or
-/// previewed as is.
 fn format_report_html(report: &invest_core::Report) -> String {
     let generated = report.generated_at.format("%Y-%m-%d %H:%M UTC").to_string();
     let mut h = String::new();
