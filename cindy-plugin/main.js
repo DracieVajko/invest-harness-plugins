@@ -85,6 +85,47 @@ async function callWorker(tool, args, budget, callId) {
   return engineText(response);
 }
 
+/* Worker results arrive either already parsed or as a JSON string depending
+ * on how the host delivered them; normalize both to an object. */
+function parseWorkerJson(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (_) {
+      /* not JSON */
+    }
+  }
+  return {};
+}
+
+/* Raw worker result: JSON-RPC result object, not the textified engine reply. */
+async function callWorkerRaw(tool, args, budget, callId) {
+  const limits = budget || BUDGET.normal;
+  const response = await cindy.node.request({
+    method: tool,
+    params: args || {},
+    callId: callId,
+    cancelWithCall: Boolean(callId),
+    timeoutMs: limits.timeoutMs,
+    maxTotalMs: limits.maxTotalMs,
+  });
+
+  if (response && response.error) {
+    const error = response.error;
+    throw new PluginError('ENGINE_ERROR', error.message || JSON.stringify(error));
+  }
+  if (response && response.ok === false) {
+    const error = response.error || response;
+    throw new PluginError(error.code || 'ENGINE_ERROR', error.message || 'The engine reported a failure.');
+  }
+  if (response && response.ok === true && 'result' in response) {
+    return response.result;
+  }
+  return response;
+}
+
 async function runTool(toolName, args, callId) {
   const budget = TOOLS[toolName];
   if (!budget) {
@@ -149,13 +190,16 @@ if (channel) {
         return;
       }
       if (msg.action === 'config_read') {
-        const result = await callWorker('config_read', {}, BUDGET.fast);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, config: result.config || {} });
+        const raw = await callWorkerRaw('config_read', {}, BUDGET.fast);
+        const result = parseWorkerJson(raw);
+        reply({ type: 'settings-response', reqId: reqId, ok: true, config: (result && result.config) || {} });
         return;
       }
       if (msg.action === 'config_write') {
-        const result = await callWorker('config_write', msg.args || {}, BUDGET.fast);
-        reply({ type: 'settings-response', reqId: reqId, ok: result.ok, error: result.error ? { code: 'WRITE_FAILED', message: result.error } : undefined });
+        const raw = await callWorkerRaw('config_write', msg.args || {}, BUDGET.fast);
+        const result = parseWorkerJson(raw);
+        const ok = !!(result && result.ok !== false);
+        reply({ type: 'settings-response', reqId: reqId, ok: ok, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } });
         return;
       }
       reply({

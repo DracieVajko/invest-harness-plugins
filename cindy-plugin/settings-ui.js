@@ -63,6 +63,18 @@
     };
   }
 
+  // The plugin brain (main.js) runs on demand. A settings-request post only
+  // reaches it once it is listening, so wake it through the host and retry
+  // the post until an answer comes back.
+  function wakePlugin() {
+    try {
+      const p = fetch('cindy-ghost://invest-connector/wake');
+      if (p && typeof p.catch === 'function') p.catch(function () { /* no retries needed */ });
+    } catch (_) {
+      /* host may not expose the wake route */
+    }
+  }
+
   function request(action, args) {
     if (!channel) {
       return Promise.reject(new Error('This host does not let the settings page reach the plugin.'));
@@ -70,8 +82,19 @@
     const reqId = String(++requestSeq);
     return new Promise(function (resolve, reject) {
       pending.set(reqId, { resolve: resolve, reject: reject });
-      channel.postMessage({ type: 'settings-request', reqId: reqId, action: action, args: args });
+      const payload = { type: 'settings-request', reqId: reqId, action: action, args: args };
+      channel.postMessage(payload);
+      wakePlugin();
+      // Cold-start race: keep re-posting while the brain boots.
+      const retry = setInterval(function () {
+        if (!pending.has(reqId)) {
+          clearInterval(retry);
+          return;
+        }
+        channel.postMessage(payload);
+      }, 1500);
       setTimeout(function () {
+        clearInterval(retry);
         if (pending.delete(reqId)) reject(new Error('The engine did not answer in time.'));
       }, 60000);
     });
