@@ -1,66 +1,57 @@
-# Invest Harness Plugins
+# Invest Connector
 
-Portfolio assistant delivered to **agent harnesses**: a Cindy plugin and an MCP server for Claude, Codex, Cursor and any other MCP client.
+Portfolio analysis for your holdings, running entirely on your computer. A bundled Rust engine answers every request - no cloud model, no telemetry. Your data stays under `%APPDATA%\invest-connector` (Windows) or `~/.config/invest-connector` (Linux/macOS).
 
-Part of the Invest family:
+## What you can do
 
-- [invest-standalone](../invest-standalone) - the standalone CLI app
-- **invest-harness-plugins** (this repo) - Cindy plugin + MCP servers
+- Review your portfolio: value, P&L, allocation, positions
+- Generate trading signals and assess portfolio risk (VaR, concentration, liquidity)
+- See a market overview: indices, VIX, breadth, sector performance
+- Build a pie allocation from a risk profile and review it before applying
+- Set, list, check or remove price alerts (take profit, stop loss, trailing stop)
+- Check upcoming earnings and recent news for your holdings
+- Sync positions from your broker (Trading212)
+- Read earlier analysis reports
 
-## What's inside
+## Requirements
 
-```
-cindy-plugin/           Cindy plugin (ghost.json, main.js, settings.html, settings-ui.js, worker.cjs)
-crates/invest-mcp/      MCP server: stdio (invest-mcp) + HTTP (invest-mcp-http)
-crates/invest-core/     Engine library (vendored)
-skills/                 Cindy skill
-tests/js/               Plugin unit tests (node --test)
-tests/ui/               Playwright specs: functional, security, axe a11y, responsive, visual
-.github/workflows/      CI: rust, js, ui-smoke, ui-regression, security
-```
+- Cindy 0.1.143 or newer
+- Internet access for market data (Yahoo Finance) and your broker API
+- Optional: a broker account (Trading212 API key + secret) if you want live positions
 
-## MCP server (Claude, Codex, Cursor, ...)
+## Install
 
-```bash
-cargo build --release
+Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin's settings page to configure brokers, alerts and engine options.
 
-# stdio transport
-./target/release/invest-mcp --config ~/.config/invest-connector/config.yaml
+## Tools
 
-# HTTP transport (POST JSON-RPC to /mcp, GET /health)
-./target/release/invest-mcp-http --config ~/.config/invest-connector/config.yaml --bind 127.0.0.1:8080
-```
+| Tool | Purpose |
+|---|---|
+| `invest_status` / `invest_health` | Engine status, portfolio value, connectivity |
+| `invest_analyze` | Full analysis run: refresh, signals, risk, report (`format`: markdown/json/html, `save_report`) |
+| `invest_portfolio` | Positions and performance (`detail`) |
+| `invest_market` | Indices, VIX, breadth, sector performance |
+| `invest_signals` | Signals from held positions (`symbol`, `min_strength`) |
+| `invest_risk` | VaR 95/99, concentration, correlation, leverage, liquidity |
+| `invest_earnings` | Upcoming earnings (`days`) |
+| `invest_build_pie` | Score candidates and propose a 100% allocation (`risk_profile` required) |
+| `invest_alerts` | `action`: set / list / check / remove, with `symbol`, `take_profit`, `stop_loss`, `trailing_stop` |
+| `invest_news` | Recent news (`hours`, `symbols`) |
+| `invest_broker_sync` | Sync positions (`broker`: trading212 / all) |
+| `invest_reports` | List or read recent reports (`limit`, `read`, `format`) |
 
-HTTP auth: if `internal_keys.json` (written by `invest init`) contains `mcp_api_key`, requests must send `Authorization: Bearer <key>`; `--no-auth` disables the check on localhost.
+`config_read` and `config_write` are internal tools used by the settings page; the assistant cannot call them.
 
-MCP tools (15): `analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`.
+## Settings page
 
-## Cindy plugin
+Configure brokers (Trading212, Alpaca, IBKR endpoints), alert defaults, news window, pie defaults and advanced engine options (market data, signals, risk limits, trading guards, run schedule). Each tab has its own save button and writes `config.yaml`. API secrets are masked and kept when the field is left empty. The page adapts to light and dark themes and is keyboard accessible.
 
-Tools (15): `invest_status`, `invest_analyze`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_build_pie`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_reports`, plus `config_read` and `config_write` (internal settings-page tools, not callable by the assistant).
+## Notes
 
-The plugin bridges to the Rust engine over JSON-RPC stdio (`cindy-plugin/node/worker.cjs`). It expects the engine binary on PATH or next to the plugin.
+- The portfolio is empty until a broker is synced or positions exist; signals and risk numbers are then zero, which is correct rather than an error.
+- Rejecting an order or a broker 401/403 is shown with the broker's message; check that the API key belongs to a demo or live account.
+- Alerts are stored in `alerts.json` and evaluated against held positions.
 
-## Tests
+## Privacy
 
-See [README-TESTING.md](README-TESTING.md) for the VISTA tool selection, test architecture, quality gates and manual release checklist.
-
-```bash
-cargo test --workspace          # 25 Rust tests (23 core + 2 HTTP auth)
-npm run test:js                 # 7 plugin tests (main.js security/bridge + worker/config)
-npm ci && npx playwright install --with-deps chromium firefox webkit
-npm run test:ui:smoke           # Chromium smoke (@smoke)
-npm run test:ui                 # full matrix: Chromium, Firefox, WebKit + visual baselines
-npm run test:ui:a11y            # WCAG 2.2 AA / keyboard / reduced-motion subset
-npm run test:ui:visual          # Chromium visual regression
-npm run test:ui:security        # hostile config/alert/error text (DOM XSS probes)
-cargo audit
-```
-
-## Configuration
-
-Shared with the standalone app: `invest init` in the [standalone repo](../invest-standalone) writes the config to your user profile.
-
-## License
-
-MIT
+Local-only processing. Outbound requests go only to Yahoo Finance for market data/news and to the broker API you configure with your own credentials. No analytics, no cloud model, no data collection.
