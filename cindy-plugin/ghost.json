@@ -4,7 +4,8 @@
   "name": "Invest Connector",
   "description": "Portfolio analysis for your holdings: signals, risk, pie allocation, alerts, news, broker sync. Runs a local Rust engine (bundled MCP server) - no cloud model needed.",
   "whenToUse": "Use when the user wants to analyze their portfolio, generate trading signals, assess risk, build a pie allocation, check boundary alerts, read recent news, sync a broker or read earlier reports.",
-  "version": "0.1.0",
+  "version": "0.1.1",
+  "icon": "assets/icon.png",
   "minCindyVersion": "0.1.143",
   "entry": "main.js",
   "command": "invest",
@@ -349,5 +350,5 @@
       }
     ]
   },
-  "releaseNotes": "Initial local build: 13 tools backed by the bundled engine MCP server."
+  "releaseNotes": "First public release: portfolio analysis, signals, risk, market overview, earnings, news, pie builder, alerts, broker sync and reports on a bundled local Rust engine."
 }
