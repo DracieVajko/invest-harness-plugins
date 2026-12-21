@@ -177,9 +177,11 @@ class WindowsCredentialManager {
   }
 
   async getPassword(service, account) {
-    const { exec } = require('child_process');
+    const { execFile } = require('child_process');
     return new Promise((resolve, reject) => {
-      exec(`cmdkey /list:${service}`, (err, stdout) => {
+      // execFile, not exec: `service` is interpolated from the broker name, so a
+      // shell would turn a crafted value into a second command.
+      execFile('cmdkey', [`/list:${service}`], (err, stdout) => {
         if (err) return resolve(null);
         // Parse output to find account
         // Note: Windows doesn't easily reveal stored passwords via CLI
@@ -214,9 +216,11 @@ class MacOSKeychain {
   }
 
   async getPassword(service, account) {
-    const { exec } = require('child_process');
+    const { execFile } = require('child_process');
     return new Promise((resolve, reject) => {
-      exec(`security find-generic-password -s "${service}" -a "${account}" -w`, (err, stdout) => {
+      // execFile keeps service/account as single argv entries; with a shell they
+      // could break out of the quotes and run another command.
+      execFile('security', ['find-generic-password', '-s', service, '-a', account, '-w'], (err, stdout) => {
         if (err) return resolve(null);
         resolve(stdout.trim());
       });
@@ -233,10 +237,16 @@ class MacOSKeychain {
   }
 
   async findCredentials(service) {
-    const { exec } = require('child_process');
+    const { execFile } = require('child_process');
     return new Promise((resolve, reject) => {
-      exec(`security dump-keychain | grep "${service}"`, (err, stdout) => {
-        resolve(stdout.trim().split('\n').filter(Boolean));
+      // No shell pipeline: dump the keychain and filter here, so `service`
+      // is matched as plain text instead of being part of a shell command.
+      execFile('security', ['dump-keychain'], (err, stdout) => {
+        resolve(
+          String(stdout || '')
+            .split('\n')
+            .filter((line) => line.includes(service)),
+        );
       });
     });
   }
