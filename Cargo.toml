@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/invest-core",
     "crates/invest-mcp",
+    "crates/invest-cli",
 ]
 
 [workspace.package]

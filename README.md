@@ -1,6 +1,6 @@
 # Invest Harness Plugins
 
-Portfolio assistant delivered to **agent harnesses**: a Cindy plugin and an MCP server for Claude, Codex, Cursor and any other MCP client. Everything runs on your own machine - a bundled Rust engine does the analysis, no cloud model is required.
+Portfolio assistant for **every harness**: a Cindy plugin, an MCP server for Claude, Codex, Cursor and any other MCP client, and a standalone CLI (`invest`) for Windows, macOS and Linux. Everything runs on your own machine - one shared Rust engine does the analysis, no cloud model is required.
 
 Part of the Invest family:
 
@@ -21,6 +21,17 @@ ghost_forge_install(dir="D:\\AI\\Plugins\\invest-harness-plugins\\cindy-plugin")
 ```
 
 Requires Cindy 0.1.143+. The plugin opens its settings page in Cindy, where you can configure brokers, alerts and the engine options.
+
+### Standalone CLI (PC)
+
+```bash
+cargo build --release
+./target/release/invest --help                    # analyze, portfolio, market, trade, pie, alerts, ...
+./target/release/invest init                     # config + keys in the user profile
+./target/release/invest health
+```
+
+The CLI and the MCP servers are built from this one workspace and share `crates/invest-core`, so a change to the engine applies to both at once.
 
 ### MCP server (Claude, Codex, Cursor, ...)
 
@@ -46,7 +57,8 @@ HTTP authentication:
 cindy-plugin/           Cindy plugin: ghost.json, main.js (sandbox bridge),
                         settings.html + settings-ui.js, node/worker.cjs, bin/invest-mcp.exe
 crates/invest-mcp/      MCP server: stdio (invest-mcp) + HTTP (invest-mcp-http)
-crates/invest-core/     Engine library (market data, portfolio, signals, risk, reports)
+crates/invest-cli/      Standalone CLI (invest): analyze, portfolio, trade, pie, alerts, daemon, init
+crates/invest-core/     Shared engine library (market data, portfolio, signals, risk, reports)
 skills/                 Cindy skill
 tests/js/               Plugin unit tests (node --test)
 tests/ui/               Playwright: functional, security probes, axe a11y, responsive, visual
