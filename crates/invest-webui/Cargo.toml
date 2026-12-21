@@ -1,0 +1,20 @@
+[package]
+name = "invest-webui"
+version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+authors = { workspace = true }
+
+[dependencies]
+invest-core = { path = "../invest-core" }
+axum = "0.8"
+tokio = { workspace = true, features = ["net", "signal", "time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+dirs = { workspace = true }
+rust_decimal = { version = "1.36", features = ["serde"] }
+reqwest = { workspace = true }

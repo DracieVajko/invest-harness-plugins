@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Invest WebUI</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 7-8"/><path d="M14 7h6v6"/></svg>
+      </span>
+      <div>
+        <h1>Invest WebUI</h1>
+        <p class="sub" id="versionLine">Local portfolio console</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="connState" class="pill" data-state="idle" role="status" aria-live="polite">Connecting…</span>
+      <button class="btn btn-secondary" id="btn-token" type="button">API token</button>
+      <button class="btn btn-secondary icon-btn" id="btn-theme" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="WebUI sections">
+    <button class="tab active" data-tab="overview" id="tabbtn-overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" type="button">Overview</button>
+    <button class="tab" data-tab="portfolio" id="tabbtn-portfolio" role="tab" aria-selected="false" aria-controls="tab-portfolio" tabindex="-1" type="button">Portfolio</button>
+    <button class="tab" data-tab="reports" id="tabbtn-reports" role="tab" aria-selected="false" aria-controls="tab-reports" tabindex="-1" type="button">Reports</button>
+    <button class="tab" data-tab="settings" id="tabbtn-settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" type="button">Settings</button>
+    <button class="tab" data-tab="schedule" id="tabbtn-schedule" role="tab" aria-selected="false" aria-controls="tab-schedule" tabindex="-1" type="button">Schedule</button>
+    <button class="tab" data-tab="training" id="tabbtn-training" role="tab" aria-selected="false" aria-controls="tab-training" tabindex="-1" type="button">Training data</button>
+    <button class="tab" data-tab="support" id="tabbtn-support" role="tab" aria-selected="false" aria-controls="tab-support" tabindex="-1" type="button">Support</button>
+  </nav>
+
+  <main id="main">
+    <!-- ============================================================ overview -->
+    <section class="tab-content active" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview" tabindex="0">
+      <div class="toolbar">
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btn-analyze" type="button">Run analysis</button>
+          <button class="btn btn-secondary" id="btn-sync" type="button">Sync broker</button>
+          <button class="btn btn-secondary" id="btn-refresh" type="button">Refresh</button>
+        </div>
+        <details class="customizer">
+          <summary class="btn btn-secondary">Customize widgets</summary>
+          <div class="customizer-panel" id="widgetControls" aria-label="Widget visibility and order"></div>
+        </details>
+      </div>
+
+      <div id="widgets" class="widget-grid" aria-live="off"></div>
+    </section>
+
+    <!-- =========================================================== portfolio -->
+    <section class="tab-content" id="tab-portfolio" role="tabpanel" aria-labelledby="tabbtn-portfolio" tabindex="0">
+      <div class="card">
+        <div class="card-head">
+          <h2>Portfolio</h2>
+          <button class="btn btn-secondary" id="btn-portfolio-refresh" type="button">Refresh</button>
+        </div>
+        <div id="portfolioSummary" class="stat-grid"></div>
+        <div class="chart-wrap">
+          <svg id="allocationChart" class="chart" viewBox="0 0 240 240" role="img" aria-label="Allocation chart"></svg>
+          <ul id="allocationLegend" class="legend"></ul>
+        </div>
+        <div class="table-wrap">
+          <table id="positionsTable">
+            <caption class="visually-hidden">Positions</caption>
+            <thead><tr><th scope="col">Symbol</th><th scope="col">Qty</th><th scope="col">Avg cost</th><th scope="col">Price</th><th scope="col">Value</th><th scope="col">P&amp;L</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================= reports -->
+    <section class="tab-content" id="tab-reports" role="tabpanel" aria-labelledby="tabbtn-reports" tabindex="0">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><h2>Stored runs</h2><button class="btn btn-secondary" id="btn-reports-refresh" type="button">Refresh</button></div>
+          <ul id="reportList" class="list"></ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2 id="reportTitle">Report</h2></div>
+          <pre id="reportBody" class="output">Select a run on the left.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ settings -->
+    <section class="tab-content" id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" tabindex="0">
+      <div class="toolbar">
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btn-save-config" type="button">Save configuration</button>
+          <button class="btn btn-secondary" id="btn-reload-config" type="button">Reload</button>
+          <span class="hint" id="configPathHint"></span>
+        </div>
+      </div>
+      <div class="info-box">
+        Secrets are shown masked. Leave a masked field untouched to keep the stored value;
+        type a new value to replace it. Most engine settings apply after a restart.
+      </div>
+      <div id="settingsForm" class="settings-form"></div>
+    </section>
+
+    <!-- ============================================================ schedule -->
+    <section class="tab-content" id="tab-schedule" role="tabpanel" aria-labelledby="tabbtn-schedule" tabindex="0">
+      <div class="card">
+        <h2>Automatic runs</h2>
+        <p class="section-lead">Run an analysis in the background on a fixed interval while this WebUI is open.</p>
+        <form id="scheduleForm" class="form-grid">
+          <label class="checkbox-group"><input type="checkbox" id="scheduleEnabled"> Enable scheduled runs</label>
+          <label class="checkbox-group"><input type="checkbox" id="scheduleRunOnStart"> Run once immediately when enabled</label>
+          <div class="field">
+            <label for="scheduleInterval">Interval (minutes)</label>
+            <input type="number" id="scheduleInterval" min="1" max="1440" step="1" value="360">
+            <p class="help-text">Between 1 and 1440 minutes (24 h).</p>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-primary" type="submit">Save schedule</button>
+            <button class="btn btn-secondary" id="btn-run-now" type="button">Run analysis now</button>
+          </div>
+        </form>
+        <dl class="kv" id="scheduleStatus"></dl>
+      </div>
+    </section>
+
+    <!-- ============================================================ training -->
+    <section class="tab-content" id="tab-training" role="tabpanel" aria-labelledby="tabbtn-training" tabindex="0">
+      <div class="card">
+        <h2>Training data</h2>
+        <p class="section-lead">Local analysis runs can be exported and merged into a training pack. Nothing leaves this computer.</p>
+        <dl class="kv" id="trainingStats"></dl>
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btn-export-training" type="button">Export as JSONL</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Merge a training pack</h2>
+        <p class="section-lead">Paste JSONL (one JSON object per line) or choose a .jsonl file. Records with an existing run id are skipped.</p>
+        <div class="field">
+          <label for="trainingFile">Training pack file</label>
+          <input type="file" id="trainingFile" accept=".jsonl,.json,application/json,application/x-ndjson">
+        </div>
+        <div class="field">
+          <label for="trainingText">Or paste JSONL</label>
+          <textarea id="trainingText" rows="6" spellcheck="false" placeholder='{"run_id":"...","report":{...}}'></textarea>
+        </div>
+        <button class="btn btn-primary" id="btn-merge-training" type="button">Merge into training pack</button>
+        <p class="help-text">Shared packs: <a href="https://github.com/DracieVajko/portfolio-training-pack" rel="noopener" target="_blank">portfolio-training-pack</a></p>
+      </div>
+    </section>
+
+    <!-- ============================================================= support -->
+    <section class="tab-content" id="tab-support" role="tabpanel" aria-labelledby="tabbtn-support" tabindex="0">
+      <div class="card">
+        <h2>Support</h2>
+        <p class="section-lead">Invest is built in the open. Here is where to find help and how to follow the project.</p>
+        <ul class="link-list">
+          <li><a href="https://github.com/DracieVajko/invest-harness-plugins" target="_blank" rel="noopener">GitHub – invest-harness-plugins (source, issues)</a></li>
+          <li><a href="https://github.com/DracieVajko/invest-harness-plugins/releases" target="_blank" rel="noopener">Releases</a></li>
+          <li><a href="https://github.com/DracieVajko" target="_blank" rel="noopener">Author profile – DracieVajko</a></li>
+          <li><a href="https://github.com/DracieVajko/portfolio-training-pack" target="_blank" rel="noopener">Training data packs</a></li>
+        </ul>
+        <div class="card soft">
+          <h3>Check for updates</h3>
+          <p class="section-lead" id="updateText">Compare this build with the latest GitHub release.</p>
+          <div class="btn-group">
+            <button class="btn btn-secondary" id="btn-update" type="button">Check for updates</button>
+            <a class="btn btn-secondary" id="updateLink" href="https://github.com/DracieVajko/invest-harness-plugins/releases" target="_blank" rel="noopener">Open releases</a>
+          </div>
+        </div>
+        <p class="help-text">No telemetry. Market data goes to Yahoo Finance and to the broker you configure, with your own keys.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" data-kind="ok">
+    <span class="toast-icon" aria-hidden="true"></span>
+    <span class="toast-text"></span>
+  </div>
+
+  <dialog id="tokenDialog" aria-labelledby="tokenTitle">
+    <form method="dialog" class="dialog-body">
+      <h2 id="tokenTitle">API token</h2>
+      <p class="section-lead">This WebUI is protected. Paste the <code>webui_api_key</code> or <code>engine_api_key</code> from <code>internal_keys.json</code>. It is stored only in this browser.</p>
+      <div class="field">
+        <label for="tokenInput">Token</label>
+        <input type="password" id="tokenInput" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="btn-group">
+        <button class="btn btn-primary" value="save" type="submit">Save token</button>
+        <button class="btn btn-secondary" value="clear" type="submit" id="btn-clear-token">Forget token</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

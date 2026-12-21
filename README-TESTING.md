@@ -48,6 +48,7 @@ tests/ui/
 ├── accessibility.spec.mjs        # axe WCAG 2.2 AA, keyboard, targets, motion (@a11y)
 ├── responsive.spec.mjs           # 320–1920 overflow, zoom/text spacing, toast fit
 ├── security.spec.mjs             # hostile config/alert/error text DOM-XSS probes (@security)
+├── webui.spec.mjs               # local WebUI console against a stubbed API host
 ├── visual.spec.mjs               # Chromium screenshot baselines            (@visual)
 └── __screenshots__/chromium/     # reviewed visual baselines (32 PNGs)
 playwright.config.mjs             # projects: chromium, firefox, webkit

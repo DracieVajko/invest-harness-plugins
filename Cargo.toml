@@ -4,6 +4,7 @@ members = [
     "crates/invest-core",
     "crates/invest-mcp",
     "crates/invest-cli",
+    "crates/invest-webui",
 ]
 
 [workspace.package]

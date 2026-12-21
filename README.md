@@ -22,16 +22,23 @@ ghost_forge_install(dir="D:\\AI\\Plugins\\invest-harness-plugins\\cindy-plugin")
 
 Requires Cindy 0.1.143+. The plugin opens its settings page in Cindy, where you can configure brokers, alerts and the engine options.
 
-### Standalone CLI (PC)
+### Standalone CLI (PC) and local WebUI
 
 ```bash
 cargo build --release
-./target/release/invest --help                    # analyze, portfolio, market, trade, pie, alerts, ...
-./target/release/invest init                     # config + keys in the user profile
+./target/release/invest --help                  # analyze, portfolio, market, trade, pie, alerts, ...
+./target/release/invest init                    # config + keys in the user profile
 ./target/release/invest health
+
+# Local WebUI: overview widgets, portfolio charts, every setting, scheduling,
+# reports, training-data export/merge and update check in the browser.
+./target/release/invest serve                   # http://127.0.0.1:8765/
 ```
 
-The CLI and the MCP servers are built from this one workspace and share `crates/invest-core`, so a change to the engine applies to both at once.
+`invest serve` binds to loopback and requires the `engine_api_key` from `internal_keys.json`
+(paste it in the WebUI's "API token" dialog); `--no-auth` is only accepted on a loopback bind.
+The CLI, the WebUI, the MCP servers and the plugin are built from this one workspace and share
+`crates/invest-core`, so a change to the engine applies to all of them at once.
 
 ### MCP server (Claude, Codex, Cursor, ...)
 
@@ -57,7 +64,8 @@ HTTP authentication:
 cindy-plugin/           Cindy plugin: ghost.json, main.js (sandbox bridge),
                         settings.html + settings-ui.js, node/worker.cjs, bin/invest-mcp.exe
 crates/invest-mcp/      MCP server: stdio (invest-mcp) + HTTP (invest-mcp-http)
-crates/invest-cli/      Standalone CLI (invest): analyze, portfolio, trade, pie, alerts, daemon, init
+crates/invest-cli/      Standalone CLI (invest): analyze, portfolio, trade, pie, alerts, daemon, init, serve
+crates/invest-webui/    Local WebUI (axum): JSON API + embedded HTML/CSS/JS console
 crates/invest-core/     Shared engine library (market data, portfolio, signals, risk, reports)
 skills/                 Cindy skill
 tests/js/               Plugin unit tests (node --test)
@@ -95,11 +103,12 @@ Everything is local. The engine only contacts Yahoo Finance (market data/news) a
 See [README-TESTING.md](README-TESTING.md) for the tool selection, test architecture, quality gates and release checklist.
 
 ```bash
-cargo test --workspace          # 30 Rust tests (28 core + 2 HTTP auth)
+cargo test --workspace          # 36 Rust tests (28 core + 2 HTTP auth + 6 WebUI)
 npm run test:js                 # 13 plugin tests (main.js bridge/security, worker YAML, keyring argv safety)
 npm ci && npx playwright install --with-deps chromium firefox webkit
 npm run test:ui:smoke           # Chromium smoke (@smoke)
 npm run test:ui                 # full matrix: Chromium, Firefox, WebKit (+ Chromium visual baselines)
+                                 # settings UI + WebUI: 118 checks (functional, security, a11y, responsive, visual)
 npm run test:ui:a11y            # WCAG 2.2 AA / keyboard / reduced-motion subset
 npm run test:ui:visual          # Chromium visual regression
 npm run test:ui:security        # hostile config/alert/error text (DOM XSS probes)

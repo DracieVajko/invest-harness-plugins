@@ -129,6 +129,15 @@ enum Commands {
         #[arg(long)]
         force: bool,
     },
+    /// Serve the local WebUI (overview, settings, schedule, reports)
+    Serve {
+        /// Address to listen on
+        #[arg(long, default_value = "127.0.0.1:8765")]
+        bind: String,
+        /// Disable the API token check (loopback bind only)
+        #[arg(long)]
+        no_auth: bool,
+    },
     /// Run analysis repeatedly on a schedule (Ctrl-C to stop)
     Daemon {
         /// Minutes between runs
@@ -159,11 +168,9 @@ async fn main() -> Result<()> {
         .with(tracing_subscriber::fmt::layer().with_target(false))
         .init();
 
-    let mut config = if let Some(path) = cli.config.clone() {
-        EngineConfig::load(&path)?
-    } else {
-        EngineConfig::load_or_default("./config.yaml")?
-    };
+    // Same location `invest init` writes to, so the CLI sees the profile config.
+    let config_path = cli.config.clone().unwrap_or_else(default_config_path);
+    let mut config = EngineConfig::load_or_default(&config_path)?;
 
     if let Some(data_dir) = cli.data_dir {
         config.general.data_dir = data_dir;
@@ -548,6 +555,18 @@ async fn main() -> Result<()> {
             }
         }
 
+        Commands::Serve { bind, no_auth } => {
+            invest_webui::serve(
+                std::sync::Arc::new(engine),
+                invest_webui::ServeOptions {
+                    bind,
+                    no_auth,
+                    config_path,
+                },
+            )
+            .await?;
+        }
+
         Commands::Daemon {
             interval_minutes,
             max_runs,
@@ -604,6 +623,13 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+/// `config.yaml` in the user profile (where `invest init` writes it).
+fn default_config_path() -> PathBuf {
+    dirs::config_dir()
+        .map(|dir| dir.join("invest-connector").join("config.yaml"))
+        .unwrap_or_else(|| PathBuf::from("config.yaml"))
 }
 
 fn run_init(brokers: &[String], force: bool) -> Result<()> {
