@@ -57,3 +57,6 @@ temp/
 *.tmp
 # desloppify local state
 .desloppify/
+
+# desloppify scorecard (generated)
+scorecard.png
