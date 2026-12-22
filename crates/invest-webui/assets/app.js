@@ -186,6 +186,7 @@
   const WIDGETS = [
     { id: 'health', title: 'Engine health', render: renderHealth },
     { id: 'value', title: 'Portfolio value', render: renderValue },
+    { id: 'trend', title: 'Portfolio trend', span: 'full', render: renderTrend },
     { id: 'pnl', title: 'Profit & loss', render: renderPnl },
     { id: 'risk', title: 'Risk', render: renderRisk },
     { id: 'allocation', title: 'Allocation', span: 'full', render: renderAllocation },
@@ -215,6 +216,17 @@
   let overviewData = null;
   let marketData = null;
   let portfolioData = null;
+  let reportSeries = [];
+  const RANGES = [
+    ['1D', '1 day'],
+    ['1W', '1 week'],
+    ['1M', '1 month'],
+    ['6M', '6 months'],
+    ['1Y', '1 year'],
+    ['YTD', 'year to date'],
+    ['MAX', 'max'],
+  ];
+  let trendRange = localStorage.getItem('invest.range') || '1M';
 
   function renderWidgets() {
     const prefs = widgetPrefs();
@@ -381,6 +393,159 @@
     card.append(wrap);
   }
 
+  /** Start of the selected range, or null for everything. */
+  function rangeStart(range, now) {
+    const day = 24 * 60 * 60 * 1000;
+    switch (range) {
+      case '1D': return new Date(now.getTime() - day);
+      case '1W': return new Date(now.getTime() - 7 * day);
+      case '1M': return new Date(now.getTime() - 30 * day);
+      case '6M': return new Date(now.getTime() - 182 * day);
+      case '1Y': return new Date(now.getTime() - 365 * day);
+      case 'YTD': return new Date(now.getFullYear(), 0, 1);
+      default: return null;
+    }
+  }
+
+  function renderTrend(card) {
+    const now = new Date();
+    const start = rangeStart(trendRange, now);
+    const points = reportSeries.filter((point) => !start || point.at >= start);
+
+    const picker = node('div', { class: 'range-picker', role: 'group', 'aria-label': 'Time range' });
+    for (const [id, label] of RANGES) {
+      const button = node('button', {
+        type: 'button',
+        class: 'range-btn' + (id === trendRange ? ' active' : ''),
+        'aria-pressed': id === trendRange ? 'true' : 'false',
+        'aria-label': `${id} (${label})`,
+        title: label,
+        text: id,
+      });
+      button.addEventListener('click', () => {
+        trendRange = id;
+        localStorage.setItem('invest.range', id);
+        renderWidgets();
+      });
+      picker.append(button);
+    }
+
+    if (points.length < 2) {
+      card.append(picker, node('div', { class: 'empty', text: 'Not enough runs in this range yet.' }));
+      return;
+    }
+
+    const values = points.map((point) => point.value);
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const first = points[0].value;
+    const last = points[points.length - 1].value;
+    const change = last - first;
+
+    card.append(
+      picker,
+      node('div', { class: 'trend-summary' },
+        node('span', { class: 'widget-main', text: money(last) }),
+        deltaChip(change, money),
+        node('span', { class: 'widget-sub', text: 'min ' + money(min) + ' · max ' + money(max) + ' · ' + points.length + ' runs' }))
+    );
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const W = 720, H = 170, pad = { left: 52, right: 12, top: 10, bottom: 20 };
+    const wrapper = node('div', { class: 'trend-wrap' });
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('class', 'trend-chart');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `Portfolio value from ${points[0].at.toLocaleDateString()} to ${points[points.length - 1].at.toLocaleDateString()}, minimum ${money(min)}, maximum ${money(max)}`);
+
+    const t0 = points[0].at.getTime();
+    const t1 = points[points.length - 1].at.getTime();
+    const span = Math.max(1, max - min);
+    const lo = min - span * 0.08;
+    const hi = max + span * 0.08;
+    const x = (time) => pad.left + ((time - t0) / Math.max(1, t1 - t0)) * (W - pad.left - pad.right);
+    const y = (value) => H - pad.bottom - ((value - lo) / (hi - lo)) * (H - pad.top - pad.bottom);
+
+    // horizontal grid + value labels
+    for (let step = 0; step <= 2; step++) {
+      const value = lo + ((hi - lo) * step) / 2;
+      const gy = y(value);
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', pad.left); line.setAttribute('x2', W - pad.right);
+      line.setAttribute('y1', gy); line.setAttribute('y2', gy);
+      line.setAttribute('class', 'grid-line');
+      svg.append(line);
+      const label = document.createElementNS(SVG_NS, 'text');
+      label.setAttribute('x', pad.left - 8); label.setAttribute('y', gy + 3);
+      label.setAttribute('text-anchor', 'end');
+      label.setAttribute('class', 'axis-label');
+      label.textContent = num(value, 0);
+      svg.append(label);
+    }
+
+    // area + line
+    const linePath = points.map((point, index) => `${index ? 'L' : 'M'} ${x(point.at.getTime()).toFixed(1)} ${y(point.value).toFixed(1)}`).join(' ');
+    const area = document.createElementNS(SVG_NS, 'path');
+    area.setAttribute('d', `${linePath} L ${x(t1)} ${H - pad.bottom} L ${x(t0)} ${H - pad.bottom} Z`);
+    area.setAttribute('class', 'trend-area');
+    svg.append(area);
+    const line = document.createElementNS(SVG_NS, 'path');
+    line.setAttribute('d', linePath);
+    line.setAttribute('class', 'trend-line');
+    svg.append(line);
+
+    // hover crosshair + dot + tooltip
+    const cross = document.createElementNS(SVG_NS, 'line');
+    cross.setAttribute('class', 'crosshair');
+    cross.setAttribute('y1', pad.top); cross.setAttribute('y2', H - pad.bottom);
+    cross.style.display = 'none';
+    const dot = document.createElementNS(SVG_NS, 'circle');
+    dot.setAttribute('r', 4); dot.setAttribute('class', 'trend-dot');
+    dot.style.display = 'none';
+    svg.append(cross, dot);
+
+    const tooltip = node('div', { class: 'trend-tooltip', role: 'status', 'aria-live': 'polite' });
+    tooltip.hidden = true;
+
+    const target = document.createElementNS(SVG_NS, 'rect');
+    target.setAttribute('x', pad.left); target.setAttribute('y', pad.top);
+    target.setAttribute('width', W - pad.left - pad.right);
+    target.setAttribute('height', H - pad.top - pad.bottom);
+    target.setAttribute('fill', 'transparent');
+    svg.append(target);
+
+    target.addEventListener('mousemove', (event) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * W;
+      let nearest = points[0];
+      for (const point of points) {
+        if (Math.abs(x(point.at.getTime()) - px) < Math.abs(x(nearest.at.getTime()) - px)) nearest = point;
+      }
+      const cx = x(nearest.at.getTime());
+      const cy = y(nearest.value);
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.style.display = '';
+      dot.setAttribute('cx', cx); dot.setAttribute('cy', cy); dot.style.display = '';
+      const diff = nearest.value - first;
+      tooltip.hidden = false;
+      tooltip.textContent = '';
+      tooltip.append(
+        node('strong', { text: nearest.at.toLocaleString() }),
+        node('span', { text: money(nearest.value) }),
+        node('span', { class: 'delta ' + (diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat'), text: (diff > 0 ? '▲ ' : diff < 0 ? '▼ ' : '• ') + money(diff) + ' since ' + points[0].at.toLocaleDateString() })
+      );
+      const left = Math.min(Math.max((cx / W) * 100, 12), 88);
+      tooltip.style.left = left + '%';
+    });
+    const hide = () => {
+      cross.style.display = 'none'; dot.style.display = 'none'; tooltip.hidden = true;
+    };
+    target.addEventListener('mouseleave', hide);
+
+    wrapper.append(svg, tooltip);
+    card.append(wrapper);
+  }
+
   function renderMarket(card) {
     const m = marketData;
     if (!m) return card.append(node('p', { class: 'widget-sub', text: 'Open the Portfolio tab or press Refresh to load market data.' }));
@@ -455,6 +620,15 @@
     try {
       overviewData = await api('/overview');
       portfolioData = overviewData.portfolio;
+      try {
+        const reports = await api('/reports?limit=200');
+        reportSeries = reports
+          .map((run) => ({ at: new Date(run.generated_at), value: Number(run.total_value) }))
+          .filter((point) => !Number.isNaN(point.at.getTime()) && Number.isFinite(point.value))
+          .sort((a, b) => a.at - b.at);
+      } catch (_) {
+        reportSeries = [];
+      }
       setConnection('ok', 'Connected');
       renderWidgets();
       renderPortfolio();

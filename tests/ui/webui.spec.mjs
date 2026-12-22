@@ -54,9 +54,11 @@ const MARKET = {
   market_breadth: { advancing: 16, declining: 0, advancing_pct: '100' },
 };
 
+const daysAgo = (days) => new Date(Date.now() - days * 86400_000).toISOString();
 const RUNS = [
-  { id: 'c3721ebf-0991-4959-843c-15ebfc40ebfc', generated_at: '2026-12-17T19:46:04Z', total_value: '50023.73', risk_score: '7.47', positions: 1 },
-  { id: '2f4ed5df-236f-4983-93d3-685a56da8fbd', generated_at: '2026-12-17T18:10:00Z', total_value: '50020.10', risk_score: '7.50', positions: 1 },
+  { id: 'c3721ebf-0991-4959-843c-15ebfc40ebfc', generated_at: daysAgo(1), total_value: '50023.73', risk_score: '7.47', positions: 1 },
+  { id: '2f4ed5df-236f-4983-93d3-685a56da8fbd', generated_at: daysAgo(10), total_value: '49820.10', risk_score: '7.50', positions: 1 },
+  { id: '35cd9d61-280f-496d-a746-2fc9c687774d', generated_at: daysAgo(45), total_value: '49240.42', risk_score: '7.40', positions: 1 },
 ];
 
 const HEALTH = { portfolio_value: '50023.73', positions_count: 1, last_update: '2026-12-17T19:46:04Z', market_data_fresh: true, connectivity_ok: true, warnings: [] };
@@ -130,7 +132,7 @@ test.describe('webui', () => {
     const errors = await open(page);
     await expect(page).toHaveTitle(/Invest WebUI/);
     await expect(page.locator('.tab')).toHaveCount(7);
-    for (const id of ['health', 'value', 'pnl', 'risk', 'allocation', 'market', 'alerts', 'schedule', 'runs']) {
+    for (const id of ['health', 'value', 'trend', 'pnl', 'risk', 'allocation', 'market', 'alerts', 'schedule', 'runs']) {
       await expect(page.locator(`.widget[data-widget="${id}"]`)).toBeVisible();
     }
     await expect(page.locator('.widget[data-widget="value"] .widget-main')).toHaveText('$50,023.73');
@@ -151,6 +153,39 @@ test.describe('webui', () => {
     await page.locator('details.customizer summary').click();
     const order = await page.evaluate(() => JSON.parse(localStorage.getItem('invest.widgets')).order);
     expect(order.indexOf('market')).toBeLessThan(order.indexOf('alerts'));
+  });
+
+  test('trend chart has a time-range picker and a hover tooltip with min/max and P&L', async ({ page }) => {
+    await open(page);
+    const trend = page.locator('.widget[data-widget="trend"]');
+    await expect(trend).toBeVisible();
+    await expect(trend.locator('.trend-chart path.trend-line')).toHaveCount(1);
+    await expect(trend.locator('.range-btn')).toHaveCount(7);
+    await expect(trend.locator('.range-btn[aria-pressed="true"]')).toHaveText('1M');
+
+    // Only runs inside the range count: 1M shows 2 of the 3 fixture runs.
+    await expect(trend.locator('.trend-summary .widget-sub')).toContainText('2 runs');
+    await trend.locator('.range-btn', { hasText: 'MAX' }).click();
+    await expect(trend.locator('.range-btn[aria-pressed="true"]')).toHaveText('MAX');
+    await expect(trend.locator('.trend-summary .widget-sub')).toContainText('3 runs');
+    await expect(trend.locator('.trend-summary .widget-sub')).toContainText('min');
+    await expect(trend.locator('.trend-summary .widget-sub')).toContainText('max');
+
+    // Hovering the plot shows the crosshair and the tooltip for the nearest run.
+    const box = await trend.locator('.trend-chart').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.5);
+    await expect(trend.locator('.trend-tooltip')).toBeVisible();
+    await expect(trend.locator('.trend-tooltip')).toContainText('since');
+    await expect(trend.locator('.trend-tooltip .delta')).toHaveCount(1);
+    await expect(trend.locator('.trend-dot')).toBeVisible();
+
+    await page.mouse.move(0, 0);
+    await expect(trend.locator('.trend-tooltip')).toBeHidden();
+
+    // The chosen range survives a reload.
+    await page.reload();
+    await expect(page.locator('#connState')).toHaveText('Connected');
+    await expect(page.locator('.widget[data-widget="trend"] .range-btn[aria-pressed="true"]')).toHaveText('MAX');
   });
 
   test('portfolio tab shows summary, positions and the allocation legend', async ({ page }) => {

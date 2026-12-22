@@ -304,4 +304,40 @@ dialog::backdrop { background: rgba(15, 21, 20, .45); }
   .toast, .btn, .tab, .widget, .card, input, select, textarea { transition: none; }
   .btn:active { transform: none; }
   .skeleton::after { animation: none; }
+  .widget, .card, .tab-content.active, .toast.show { animation: none; }
+}
+
+/* ---------------------------------------------------------- trend widget --- */
+.range-picker { display: inline-flex; flex-wrap: wrap; max-width: 100%; gap: 2px; padding: 3px; margin-bottom: 10px; background: var(--surface-muted); border: 1px solid var(--line); border-radius: 999px; }
+.range-btn { appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 650; padding: 6px 10px; min-height: 32px; border-radius: 999px; cursor: pointer; transition: background-color .16s var(--ease), color .16s var(--ease), transform .12s var(--ease); }
+.range-btn:hover { color: var(--ink); }
+.range-btn.active { background: var(--surface); color: var(--accent-strong); box-shadow: 0 1px 2px rgba(16, 24, 22, .1); }
+.range-btn:active { transform: scale(.95); }
+.range-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.trend-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.trend-summary .widget-main { font-size: 24px; }
+.trend-wrap { position: relative; }
+.trend-chart { width: 100%; height: auto; display: block; }
+.trend-chart .grid-line { stroke: var(--line); stroke-width: 1; }
+.trend-chart .axis-label { fill: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; }
+.trend-chart .trend-line { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.trend-chart .trend-area { fill: var(--accent); opacity: .12; }
+.trend-chart .crosshair { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.trend-chart .trend-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.trend-tooltip { position: absolute; top: 4px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow); font-size: 11.5px; color: var(--ink-soft); pointer-events: none; white-space: nowrap; }
+.trend-tooltip[hidden] { display: none; }
+.trend-tooltip strong { color: var(--ink); font-size: 12px; }
+.trend-tooltip .delta { padding: 1px 6px; border-radius: 999px; font-size: 11px; align-self: flex-start; }
+
+/* ------------------------------------------------------------- motion --- */
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.widget, .card { animation: rise .32s var(--ease-out) both; }
+.tab-content.active { animation: rise .24s var(--ease-out) both; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, -8px) scale(.98); } }
+.toast.show { animation: toast-in .22s var(--ease-out); }
+
+/* Must stay last: these override the motion rules above. */
+@media (prefers-reduced-motion: reduce) {
+  .widget, .card, .tab-content.active, .toast.show { animation: none; }
+  .range-btn:active, .btn:active { transform: none; }
 }
