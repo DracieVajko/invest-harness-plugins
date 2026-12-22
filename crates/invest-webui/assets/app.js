@@ -37,6 +37,32 @@
   };
   const signedClass = (value) => (Number(value) > 0 ? 'pos' : Number(value) < 0 ? 'neg' : '');
 
+  /** Green/red change chip: direction arrow + formatted value. */
+  const deltaChip = (value, formatter) => {
+    const number = Number(value);
+    const kind = number > 0 ? 'up' : number < 0 ? 'down' : 'flat';
+    const arrow = kind === 'up' ? '\u25B2 ' : kind === 'down' ? '\u25BC ' : '\u2022 ';
+    return node('span', { class: 'delta ' + kind, text: arrow + formatter(value) });
+  };
+
+  /** Shimmer placeholders while a widget waits for data. */
+  const skeleton = (card, lines = 3) => {
+    for (let i = 0; i < lines; i++) {
+      card.append(node('div', {
+        class: 'skeleton',
+        style: `height:${i === 0 ? 24 : 12}px;width:${i === 0 ? 55 : 100 - i * 18}%;margin:${i === 0 ? 4 : 8}px 0`,
+        'aria-hidden': 'true',
+      }));
+    }
+  };
+
+  /** Dashed empty state used instead of bare text. */
+  const emptyState = (host, text) => {
+    host.append(node('div', { class: 'empty' },
+      node('span', { text }),
+      node('span', { class: 'hint', text: 'Nothing to show yet.' })));
+  };
+
   /* -------------------------------------------------------------- toast --- */
   const toast = $('#toast');
   const toastText = $('.toast-text', toast);
@@ -255,7 +281,7 @@
   }
 
   function renderHealth(card) {
-    if (!overviewData) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!overviewData) return skeleton(card);
     const h = overviewData.health;
     card.append(
       node('div', { class: 'widget-main', text: h.connectivity_ok ? 'Connected' : 'Offline' }),
@@ -269,24 +295,25 @@
 
   function renderValue(card) {
     const p = portfolioData || (overviewData && overviewData.portfolio);
-    if (!p) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!p) return skeleton(card, 2);
     card.append(
       node('div', { class: 'widget-main', text: money(p.total_value) }),
-      node('p', { class: 'widget-sub', text: 'Cash ' + money(p.cash) + ' · invested ' + money(p.invested) + ' · ' + Object.keys(p.positions || {}).length + ' symbol(s)' })
+      node('p', { class: 'widget-sub', text: 'Cash ' + money(p.cash) + ' · invested ' + money(p.invested) + ' · ' + Object.keys(p.positions || {}).length + ' symbol(s)' }),
+      node('div', { class: 'widget-sub' }, deltaChip(p.day_change, money))
     );
   }
 
   function renderPnl(card) {
     const p = portfolioData || (overviewData && overviewData.portfolio);
-    if (!p) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!p) return skeleton(card, 2);
     card.append(
       node('div', { class: 'widget-main ' + signedClass(p.unrealized_pnl), text: money(p.unrealized_pnl) }),
-      node('p', { class: 'widget-sub', text: 'Unrealized · day change ' + money(p.day_change) + ' (' + pct(p.day_change_pct) + ')' })
+      node('p', { class: 'widget-sub' }, 'Unrealized P&L ', deltaChip(p.day_change_pct, pct))
     );
   }
 
   function renderRisk(card) {
-    if (!overviewData) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!overviewData) return skeleton(card);
     const runs = overviewData.runs || [];
     const score = runs.length ? runs[0].risk_score : null;
     card.append(
@@ -304,7 +331,7 @@
 
   function renderAllocation(card) {
     const p = portfolioData || (overviewData && overviewData.portfolio);
-    if (!p) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!p) return skeleton(card, 2);
     const parts = Object.values(p.positions || {}).map((pos) => ({ label: pos.symbol, value: Number(pos.market_value) }));
     parts.push({ label: 'Cash', value: Number(p.cash) });
     const total = parts.reduce((sum, part) => sum + part.value, 0);
@@ -334,6 +361,22 @@
     hole.setAttribute('cx', 120); hole.setAttribute('cy', 120); hole.setAttribute('r', 62);
     hole.setAttribute('fill', 'var(--surface)');
     svg.append(hole);
+    const centerValue = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    centerValue.setAttribute('x', '120');
+    centerValue.setAttribute('y', '114');
+    centerValue.setAttribute('text-anchor', 'middle');
+    centerValue.setAttribute('font-size', '15');
+    centerValue.setAttribute('font-weight', '700');
+    centerValue.setAttribute('fill', 'var(--ink)');
+    centerValue.textContent = money(p.total_value);
+    const centerLabel = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    centerLabel.setAttribute('x', '120');
+    centerLabel.setAttribute('y', '132');
+    centerLabel.setAttribute('text-anchor', 'middle');
+    centerLabel.setAttribute('font-size', '9');
+    centerLabel.setAttribute('fill', 'var(--muted)');
+    centerLabel.textContent = 'TOTAL VALUE';
+    svg.append(centerValue, centerLabel);
     wrap.append(svg, legend);
     card.append(wrap);
   }
@@ -357,9 +400,11 @@
   }
 
   function renderAlerts(card) {
-    if (!overviewData) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!overviewData) return skeleton(card);
     const alerts = overviewData.alerts || [];
-    if (!alerts.length) return card.append(node('p', { class: 'widget-sub', text: 'No alert rules. Add them in the plugin settings or via the API.' }));
+    if (!alerts.length) {
+      return emptyState(card, 'No alert rules yet.');
+    }
     const list = node('ul', { class: 'legend' });
     for (const alert of alerts) {
       const bits = [alert.take_profit ? 'TP ' + num(alert.take_profit, 2) : null, alert.stop_loss ? 'SL ' + num(alert.stop_loss, 2) : null, alert.trailing_stop_pct ? 'trail ' + num(alert.trailing_stop_pct, 1) + '%' : null].filter(Boolean);
@@ -381,14 +426,14 @@
   }
 
   function renderScheduleWidget(card) {
-    if (!overviewData) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!overviewData) return skeleton(card);
     card.append(
       node('div', { class: 'widget-main', text: overviewData.schedule && overviewData.schedule.enabled ? 'On' : 'Off' }),
       node('p', { class: 'widget-sub', text: scheduleText(overviewData.schedule) }));
   }
 
   function renderRuns(card) {
-    if (!overviewData) return card.append(node('p', { class: 'widget-sub', text: 'Loading…' }));
+    if (!overviewData) return skeleton(card);
     const runs = (overviewData.runs || []).slice(0, 8);
     if (!runs.length) return card.append(node('p', { class: 'widget-sub', text: 'No stored runs yet. Press “Run analysis”.' }));
     const table = node('table', {},
@@ -449,7 +494,7 @@
     body.textContent = '';
     for (const pos of Object.values((p && p.positions) || {})) {
       body.append(node('tr', {},
-        node('td', { text: pos.symbol }),
+        node('td', { class: 'symbol-chip', text: pos.symbol }),
         node('td', { class: 'num', text: num(pos.quantity, pos.quantity % 1 ? 4 : 0) }),
         node('td', { class: 'num', text: money(pos.avg_cost) }),
         node('td', { class: 'num', text: money(pos.current_price) }),
@@ -479,7 +524,7 @@
       const list = $('#reportList');
       list.textContent = '';
       if (!reportCache.length) {
-        list.append(node('li', { class: 'empty', text: 'No stored runs yet.' }));
+        list.append(node('li', {}, node('div', { class: 'empty', text: 'No stored runs yet.' })));
         return;
       }
       for (const run of reportCache) {
