@@ -9,6 +9,23 @@ Part of the Invest family:
 
 Same engine and shared data format, different harnesses.
 
+## Showcase
+
+![Invest WebUI tour](docs/showcase/webui-tour.gif)
+
+| WebUI - overview (dark) | WebUI - overview (light) |
+|---|---|
+| ![Overview dark](docs/showcase/webui-overview-dark.png) | ![Overview light](docs/showcase/webui-overview-light.png) |
+
+| WebUI - settings | Cindy plugin settings |
+|---|---|
+| ![Settings](docs/showcase/webui-settings-dark.png) | ![Plugin settings](docs/showcase/plugin-settings.png) |
+
+The mobile layout reflows to one column: ![Mobile](docs/showcase/webui-overview-mobile.png)
+
+The PC console (desktop app) is documented in
+[Trading212-AI-Assistant](https://github.com/DracieVajko/Trading212-AI-Assistant).
+
 ## Install
 
 ### Cindy plugin

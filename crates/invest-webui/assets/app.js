@@ -624,7 +624,7 @@
         const reports = await api('/reports?limit=200');
         reportSeries = reports
           .map((run) => ({ at: new Date(run.generated_at), value: Number(run.total_value) }))
-          .filter((point) => !Number.isNaN(point.at.getTime()) && Number.isFinite(point.value))
+          .filter((point) => !Number.isNaN(point.at.getTime()) && Number.isFinite(point.value) && point.value > 0)
           .sort((a, b) => a.at - b.at);
       } catch (_) {
         reportSeries = [];
