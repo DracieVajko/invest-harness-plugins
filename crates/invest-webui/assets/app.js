@@ -689,14 +689,28 @@
   }
 
   /* ------------------------------------------------------------ schedule --- */
+  // A late /api/schedule reply must not overwrite what the user is editing.
+  let scheduleEdited = false;
+  for (const id of ['scheduleEnabled', 'scheduleRunOnStart', 'scheduleInterval']) {
+    const input = document.getElementById(id);
+    if (!input) continue;
+    for (const event of ['input', 'change']) {
+      input.addEventListener(event, () => {
+        scheduleEdited = true;
+      });
+    }
+  }
+
   function fillSchedule(schedule) {
     if (!schedule) return;
-    const enabled = $('#scheduleEnabled');
-    if (enabled) enabled.checked = !!schedule.enabled;
-    const runOnStart = $('#scheduleRunOnStart');
-    if (runOnStart) runOnStart.checked = !!schedule.run_on_start;
-    const interval = $('#scheduleInterval');
-    if (interval && schedule.interval_minutes) interval.value = schedule.interval_minutes;
+    if (!scheduleEdited) {
+      const enabled = $('#scheduleEnabled');
+      if (enabled) enabled.checked = !!schedule.enabled;
+      const runOnStart = $('#scheduleRunOnStart');
+      if (runOnStart) runOnStart.checked = !!schedule.run_on_start;
+      const interval = $('#scheduleInterval');
+      if (interval && schedule.interval_minutes) interval.value = schedule.interval_minutes;
+    }
     const status = $('#scheduleStatus');
     if (status) {
       status.textContent = '';
@@ -720,6 +734,7 @@
           run_on_start: $('#scheduleRunOnStart').checked,
         },
       });
+      scheduleEdited = false;
       fillSchedule(result);
       notify('Schedule saved.');
     } catch (error) {

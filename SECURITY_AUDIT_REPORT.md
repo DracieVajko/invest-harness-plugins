@@ -178,3 +178,53 @@ Tests added: `constant_time_eq` + loopback bind unit tests (2), `t212_rejects_cl
    once pinned action SHAs are confirmed; keep `permissions: contents: read`.
 4. Schedule a dependency migration from `chrono`/`serde_yaml` to maintained crates.
 5. Treat dynamic/active pentesting as a separate approved exercise in an isolated test environment.
+
+---
+
+## Re-verification 2026-12-22 (WebUI release)
+
+Scope: `invest-harness-plugins` at `1dc5ee4` (+ local WebUI fixes), harness-plugin
+workspace (`invest-core`, `invest-mcp`, `invest-cli`, `invest-webui`, `cindy-plugin`).
+No active pentest was run (`ACTIVE_PENTEST = no`; no Nuclei/Shannon/Strix/XBOW in
+this environment).
+
+### Scan results (re-run today)
+
+| Check | Tool / version | Result |
+|---|---|---|
+| Secrets (tree + history) | Gitleaks 8.30.1 | 0 leaks |
+| SAST | Semgrep 1.189.0 (`p/rust`, `p/javascript`, `p/secrets`) | 5 INFO `temp-dir` in `#[cfg(test)]` only, 0 Medium+ |
+| Dependencies | OSV-Scanner 2.7.1 / `cargo audit` 0.23 | 2 unmaintained advisories (chrono, unsafe-libyaml), 0 exploitable CVE, 0 fix versions |
+| Filesystem / secrets / config | Trivy 0.77.0 (cached DB) | 0 vulnerabilities, 0 secrets, 0 misconfigurations |
+| JS dependencies | `npm audit` (root + cindy-plugin) | 0 |
+| Rust checks | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test --workspace` | clean, **36 tests passed** |
+| Plugin JS | `npm run test:js` | **13 passed** |
+| UI | Playwright (Chromium, Firefox, WebKit), axe WCAG 2.2 AA light/dark | **118 passed**, 8 skipped (visual on non-Chromium) |
+
+### New attack surface reviewed: `invest-webui` (`invest serve`)
+
+- API token from `internal_keys.json` (`webui_api_key` / `engine_api_key`),
+  constant-time comparison, server refuses to start without a key; `--no-auth`
+  is accepted only on a loopback bind (same policy as the HTTP MCP server).
+- Static assets are compile-time constants - no user path reaches the
+  filesystem. Report lookup goes through the stored-run list; training merge
+  writes a fixed path; config writes are validated and written 0600 on POSIX.
+- Broker secrets are masked in every API response and preserved when the mask
+  is sent back; the mask/merge logic is unit tested (6 WebUI tests).
+- WebUI renders untrusted values with `textContent`; hostile config/alert/error
+  payloads are covered by the DOM-XSS Playwright spec.
+- Residual: the token lives in browser `localStorage` - an XSS in the WebUI
+  would be able to read it. Mitigations: no inline scripts, no `innerHTML` for
+  data, CSP would be a further hardening step.
+
+### Reliability fix found while re-running the UI suite
+
+The schedule form could be overwritten by a late `/api/schedule` reply while the
+user was editing it (Firefox caught it). `fillSchedule` now skips the inputs once
+they were edited, and the flag resets after a successful save.
+
+### Code quality snapshot
+
+Desloppify (v7) after the 20-batch holistic review: **strict 70.7/100**
+(overall 73.6, objective 76.1, verified 76.1). Remaining work is tracked in the
+desloppify plan; nothing security-critical is open.
