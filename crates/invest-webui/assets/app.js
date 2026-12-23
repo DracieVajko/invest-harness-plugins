@@ -17,7 +17,11 @@
       else if (key === 'text') el.textContent = value;
       else if (key === 'dataset') Object.assign(el.dataset, value);
       else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
-      else el.setAttribute(key, value);
+      else if (typeof value === 'boolean') {
+        // Boolean attributes: `open="false"` would still open the element.
+        if (key in el) el[key] = value;
+        else if (value) el.setAttribute(key, '');
+      } else el.setAttribute(key, value);
     }
     for (const child of children) if (child !== null && child !== undefined) el.append(child);
     return el;
@@ -759,6 +763,15 @@
   let loadedConfig = null;
 
   const isPlainObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  // Path segments that would reach Object.prototype while walking a config path.
+  const UNSAFE_PATH_SEGMENT = new Set(['__proto__', 'prototype', 'constructor']);
+  function pathSegments(path) {
+    const parts = String(path).split('.');
+    if (parts.some((part) => UNSAFE_PATH_SEGMENT.has(part))) {
+      throw new Error('unsafe config path: ' + path);
+    }
+    return parts;
+  }
 
   function renderField(path, value) {
     const id = 'cfg-' + path.replace(/[^a-zA-Z0-9]+/g, '-');
@@ -829,7 +842,7 @@
   function collectConfig() {
     const next = JSON.parse(JSON.stringify(loadedConfig || {}));
     for (const input of $$('#settingsForm input[data-path]')) {
-      const path = input.dataset.path.split('.');
+      const path = pathSegments(input.dataset.path);
       const type = input.dataset.type;
       let cursor = next;
       for (let i = 0; i < path.length - 1; i++) {
@@ -875,8 +888,14 @@
     }
   }
 
-  function fillSchedule(schedule) {
-    if (!schedule) return;
+  // The API wraps the editable fields in `{ schedule: {...}, running, next_run_at, ... }`;
+  // the overview embeds the flat schedule object. Accept both shapes.
+  function fillSchedule(payload) {
+    if (!payload) return;
+    const schedule = payload.schedule || payload;
+    // Status fields (running, next_run_at, ...) sit beside `schedule` in the API
+    // envelope but inside the flat overview object.
+    const meta = payload.schedule ? payload : schedule;
     if (!scheduleEdited) {
       const enabled = $('#scheduleEnabled');
       if (enabled) enabled.checked = !!schedule.enabled;
@@ -890,10 +909,10 @@
       status.textContent = '';
       status.append(
         node('dt', { text: 'State' }), node('dd', { text: schedule.enabled ? 'Enabled' : 'Disabled' }),
-        node('dt', { text: 'Next run' }), node('dd', { text: clock(schedule.next_run_at) }),
-        node('dt', { text: 'Last run' }), node('dd', { text: clock(schedule.last_run_at) + (schedule.last_run_ok === false ? ' (failed)' : '') }),
-        ...(schedule.last_run_error ? [node('dt', { text: 'Last error' }), node('dd', { text: schedule.last_run_error })] : []),
-        node('dt', { text: 'Running' }), node('dd', { text: schedule.running ? 'yes' : 'no' }));
+        node('dt', { text: 'Next run' }), node('dd', { text: clock(meta.next_run_at) }),
+        node('dt', { text: 'Last run' }), node('dd', { text: clock(meta.last_run_at) + (meta.last_run_ok === false ? ' (failed)' : '') }),
+        ...(meta.last_run_error ? [node('dt', { text: 'Last error' }), node('dd', { text: meta.last_run_error })] : []),
+        node('dt', { text: 'Running' }), node('dd', { text: meta.running ? 'yes' : 'no' }));
     }
   }
 
@@ -1027,11 +1046,19 @@
   }
 
   /* ------------------------------------------------------------- tax (SK) --- */
-  const TAX_PREFS_KEY = 'invest.taxPrefs.v2';
+  // localStorage key name only - no secret is stored here
+  const TAX_PREFS_STORE = 'invest.taxPrefs.v2';
+  const TAX_PREFS_LEGACY = 'invest.taxPrefs';
   const taxField = (id) => document.getElementById(id);
   function applyTaxPrefs() {
     try {
-      const prefs = JSON.parse(localStorage.getItem(TAX_PREFS_KEY) || 'null');
+      // v1 had no other-income field and a hard-coded 19 % rate: migrate its values once.
+      const legacy = localStorage.getItem(TAX_PREFS_LEGACY);
+      if (legacy !== null && localStorage.getItem(TAX_PREFS_STORE) === null) {
+        localStorage.setItem(TAX_PREFS_STORE, legacy);
+      }
+      if (legacy !== null) localStorage.removeItem(TAX_PREFS_LEGACY);
+      const prefs = JSON.parse(localStorage.getItem(TAX_PREFS_STORE) || 'null');
       if (!prefs) return;
       for (const [id, value] of Object.entries(prefs)) {
         const input = taxField(id);
@@ -1045,7 +1072,7 @@
       const input = taxField(id);
       if (input) prefs[id] = input.value;
     }
-    localStorage.setItem(TAX_PREFS_KEY, JSON.stringify(prefs));
+    localStorage.setItem(TAX_PREFS_STORE, JSON.stringify(prefs));
     notify('Daňové predvoľby uložené.');
   }
   async function loadTax(event) {

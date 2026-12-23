@@ -186,6 +186,8 @@ class InvestWorker {
     this.initialized = false;
     this.stdinClosed = false;
     this.inflight = 0;
+    this.stdoutBuffer = '';
+    this.handshake = null;
     this.configDir = this.getConfigDir();
   }
 
@@ -269,7 +271,10 @@ class InvestWorker {
     });
 
     this.engineProcess.stdout.on('data', (data) => this.handleResponse(data.toString()));
-    // MCP requires initialize before tools/call; the id 0 reply is ignored.
+    // MCP requires initialize before tools/call; resolve once the id 0 reply arrives.
+    this.handshake = new Promise((resolve, reject) => {
+      this.finishHandshake = { resolve, reject };
+    });
     this.engineProcess.stdin.write(
       JSON.stringify({
         jsonrpc: '2.0',
@@ -290,28 +295,38 @@ class InvestWorker {
     this.engineProcess.on('error', (err) => {
       console.error('[InvestWorker] engine process error:', err);
       this.initialized = false;
+      if (this.finishHandshake) this.finishHandshake.reject(err);
     });
 
     this.engineProcess.on('exit', (code) => {
       console.error(`[InvestWorker] engine exited: ${code}`);
       this.initialized = false;
-      for (const [, { reject }] of this.pending) {
+      if (this.finishHandshake) this.finishHandshake.reject(new Error(`engine exited: ${code}`));
+      for (const [, { reject, timer }] of this.pending) {
+        clearTimeout(timer);
         reject(new Error(`engine exited: ${code}`));
       }
       this.pending.clear();
     });
-
-    this.initialized = true;
   }
 
   handleResponse(data) {
-    for (const line of data.split('\n')) {
+    const { lines, buffer } = takeLines(this.stdoutBuffer, data);
+    this.stdoutBuffer = buffer;
+    for (const line of lines) {
       if (!line.trim()) continue;
       try {
         const res = JSON.parse(line);
+        if (res.id === 0) {
+          // initialize reply: the engine is ready for tools/call
+          this.initialized = true;
+          if (this.finishHandshake) this.finishHandshake.resolve();
+          continue;
+        }
         // Engine replies may be wrapped as a tools/call result.
         if (res.id && this.pending.has(res.id)) {
-          const { resolve, reject } = this.pending.get(res.id);
+          const { resolve, reject, timer } = this.pending.get(res.id);
+          clearTimeout(timer);
           this.pending.delete(res.id);
           if (res.error) {
             reject(new Error(res.error.message || JSON.stringify(res.error)));
@@ -330,6 +345,7 @@ class InvestWorker {
 
   async call(method, params = {}) {
     await this.start();
+    await this.handshake;
 
     const id = ++this.requestId;
     const request = {
@@ -340,23 +356,29 @@ class InvestWorker {
     };
 
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.engineProcess.stdin.write(JSON.stringify(request) + '\n', (err) => {
-        if (err) {
-          this.pending.delete(id);
-          reject(err);
-        }
-      });
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (this.pending.has(id)) {
           this.pending.delete(id);
           reject(new Error('engine request timeout (120s)'));
         }
       }, 120000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.engineProcess.stdin.write(JSON.stringify(request) + '\n', (err) => {
+        if (err) {
+          clearTimeout(timer);
+          this.pending.delete(id);
+          reject(err);
+        }
+      });
     });
   }
 
   stop() {
+    for (const [, { reject, timer }] of this.pending) {
+      clearTimeout(timer);
+      reject(new Error('engine stopped'));
+    }
+    this.pending.clear();
     if (this.engineProcess) {
       this.engineProcess.kill();
       this.engineProcess = null;
@@ -373,7 +395,14 @@ class InvestWorker {
   }
 }
 
-module.exports = { parseYaml, dumpYaml, startWorker };
+/// Split chunked stdio into complete newline-delimited lines. A JSON reply can
+/// arrive in several chunks, so the incomplete tail is kept for the next chunk.
+function takeLines(buffer, chunk) {
+  const parts = (buffer + chunk).split('\n');
+  return { lines: parts.slice(0, -1), buffer: parts[parts.length - 1] };
+}
+
+module.exports = { parseYaml, dumpYaml, startWorker, takeLines };
 
 // Start on load: the Cindy host may either spawn this file or require() it.
 // Tests set INVEST_WORKER_NO_AUTOSTART=1 to import the YAML helpers only.

@@ -176,8 +176,14 @@
     }, obj);
   }
 
+  // Path segments that would reach Object.prototype while walking a config path.
+  const UNSAFE_PATH_SEGMENT = new Set(['__proto__', 'prototype', 'constructor']);
+
   function setByPath(obj, path, value) {
     const keys = path.split('.');
+    if (keys.some((key) => UNSAFE_PATH_SEGMENT.has(key))) {
+      throw new Error('unsafe config path: ' + path);
+    }
     let o = obj;
     for (let i = 0; i < keys.length - 1; i++) {
       if (o[keys[i]] === undefined || typeof o[keys[i]] !== 'object') {

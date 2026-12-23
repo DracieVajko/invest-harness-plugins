@@ -92,8 +92,9 @@ function startHost() {
       if (url.pathname.startsWith('/api/reports/')) return send(200, { id: RUNS[0].id, report: { id: RUNS[0].id, portfolio_summary: { total_value: '50023.73' } } });
       if (url.pathname === '/api/config' && req.method === 'GET') return send(200, { config: CONFIG, schedule, path: 'C:\\data\\config.yaml' });
       if (url.pathname === '/api/config' && req.method === 'PUT') return send(200, { ok: true, config: payload.config, path: 'C:\\data\\config.yaml', restart_required: true });
-      if (url.pathname === '/api/schedule' && req.method === 'GET') return send(200, schedule);
-      if (url.pathname === '/api/schedule' && req.method === 'PUT') return send(200, { ...schedule, ...payload });
+      // Mirrors the real API: the editable fields are nested under `schedule`.
+      if (url.pathname === '/api/schedule' && req.method === 'GET') return send(200, { schedule, running: false, next_run_at: schedule.next_run_at, last_run_at: null, last_run_ok: null, last_run_error: null });
+      if (url.pathname === '/api/schedule' && req.method === 'PUT') return send(200, { schedule: { ...schedule, ...payload }, running: false, next_run_at: schedule.next_run_at, last_run_at: null, last_run_ok: null, last_run_error: null });
       if (url.pathname === '/api/training') return send(200, { runs: 2, merged_records: 5, path: 'C:\\data\\training\\merged.jsonl', pack_repository: 'https://github.com/DracieVajko/portfolio-training-pack' });
       if (url.pathname === '/api/training/merge') return send(200, { ok: true, added: payload.items.length, skipped: 0, total: payload.items.length });
       if (url.pathname === '/api/update') return send(200, { checked: true, current: '0.1.0', latest: '0.2.0', update_available: true, url: 'https://github.com/DracieVajko/invest-harness-plugins/releases' });
@@ -213,7 +214,10 @@ test.describe('webui', () => {
     await expect(page.locator('#cfg-broker-trading212-api-key')).toHaveValue('••••••••');
     await expect(page.locator('#cfg-broker-trading212-api-key')).toHaveAttribute('type', 'password');
 
+    // Sections are collapsed by default; only general and broker start open.
+    await page.locator('#settingsForm summary', { hasText: 'Risk' }).click();
     await page.locator('#cfg-risk-max-daily-trades').fill('7');
+    await page.locator('#settingsForm summary', { hasText: 'Trading' }).click();
     await page.locator('#cfg-trading-paper-trading').uncheck();
     await page.locator('#btn-save-config').click();
     await expect(page.locator('#toast')).toHaveClass(/show/);

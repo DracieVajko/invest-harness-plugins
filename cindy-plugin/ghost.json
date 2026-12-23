@@ -388,7 +388,7 @@
     {
       "id": "screen-opportunities",
       "label": "Screen for new opportunities",
-      "prompt": "Run invest_screen with my preferred criteria (large cap, tech/healthcare sectors, RSI oversold, MACD bullish). Show top 10 candidates with scores and rationale."
+      "prompt": "Run invest_signals with min_strength 0.3 to rank my held positions, then invest_market for the overall backdrop. Group the results by signal direction (buy/hold/sell), call out oversold RSI or bullish MACD where present, and show the strongest candidates with the rationale."
     }
   ],
   "settingsHtml": "settings.html",

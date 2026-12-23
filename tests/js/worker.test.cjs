@@ -3,7 +3,7 @@
 process.env.INVEST_WORKER_NO_AUTOSTART = '1';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parseYaml, dumpYaml } = require('../../cindy-plugin/node/worker.cjs');
+const { parseYaml, dumpYaml, takeLines } = require('../../cindy-plugin/node/worker.cjs');
 
 const SAMPLE = {
   general: { data_dir: 'C:\\Users\\me\\AppData\\Roaming\\invest-connector', log_level: 'INFO' },
@@ -34,4 +34,27 @@ test('strings that look like numbers or YAML syntax stay strings', () => {
 test('nested object followed by sibling key parses at the right level', () => {
   const parsed = parseYaml(['root:', '  child:', '    value: 1', '  other: 2', 'sibling: 3'].join('\n'));
   assert.deepStrictEqual(parsed, { root: { child: { value: 1 }, other: 2 }, sibling: 3 });
+});
+
+test('engine replies split across chunks are reassembled into whole lines', () => {
+  let buffer = '';
+  let result = takeLines(buffer, '{"jsonrpc":"2.0","id":1,"res');
+  buffer = result.buffer;
+  assert.deepStrictEqual(result.lines, []);
+  result = takeLines(buffer, 'ult":{"content":[{"text":"ok"}]}}\n{"id":2}\n');
+  buffer = result.buffer;
+  assert.deepStrictEqual(result.lines, [
+    '{"jsonrpc":"2.0","id":1,"result":{"content":[{"text":"ok"}]}}',
+    '{"id":2}',
+  ]);
+  assert.strictEqual(buffer, '');
+});
+
+test('a trailing partial line stays buffered until its newline arrives', () => {
+  const first = takeLines('', '{"id":7}\n{"id":8}');
+  assert.deepStrictEqual(first.lines, ['{"id":7}']);
+  assert.strictEqual(first.buffer, '{"id":8}');
+  const second = takeLines(first.buffer, '\n');
+  assert.deepStrictEqual(second.lines, ['{"id":8}']);
+  assert.strictEqual(second.buffer, '');
 });
