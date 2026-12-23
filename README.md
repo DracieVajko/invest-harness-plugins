@@ -90,15 +90,30 @@ tests/ui/               Playwright: functional, security probes, axe a11y, respo
 .github/workflows/      CI: rust, js, ui-smoke, ui-regression, security
 ```
 
-## MCP tools (15)
+## MCP tools (16)
 
-`analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`.
+`analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`, `tax_harvest`.
 
 ## Cindy plugin
 
-Tools (15): `invest_status`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_reports`, `invest_build_pie`, `invest_analyze`, plus `config_read` and `config_write` (internal settings-page tools, not callable by the assistant).
+Tools (16): `invest_status`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_reports`, `invest_build_pie`, `invest_analyze`, `invest_tax`, plus `config_read` and `config_write` (internal settings-page tools, not callable by the assistant).
 
 `main.js` is sandbox code and never touches the engine directly: tool calls go to `node/worker.cjs`, which spawns the bundled `invest-mcp` binary and speaks JSON-RPC over stdio. `config_read`/`config_write` are handled by the worker (YAML file I/O) for the settings page only.
+
+### Slovak tax (SK) - `invest_tax` / `tax_harvest`
+
+Built for Slovak tax residents: an estimate of the tax and health contributions on
+securities held under one year, plus a tax-loss harvesting plan for open losing
+positions. Inputs: realized short-term `realized_gains` and `realized_losses` from
+the broker tax report; defaults follow the press example: 500 EUR exemption,
+19 % income tax, 16 % health contribution, losses offset gains in the same
+bucket only, positions held 365+ days are outside the taxable bucket. The plan
+shows the tax/fee bill before and after selling eligible loss positions, how
+much of each loss is useful (the rest would only be carry-forward), and the
+deadline (31 December). Informational only - not tax advice.
+
+In the WebUI open the **Tax (SK)** tab. The MCP tool is `tax_harvest`
+(`format: markdown|json`); the plugin tool is `invest_tax`.
 
 ## Configuration
 

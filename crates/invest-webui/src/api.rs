@@ -70,6 +70,7 @@ pub fn router(_state: AppState) -> Router<AppState> {
         .route("/training", get(training_stats))
         .route("/training/export", get(training_export))
         .route("/training/merge", post(training_merge))
+        .route("/tax", get(tax_harvest))
 }
 
 /* ------------------------------------------------------------------ meta --- */
@@ -378,6 +379,37 @@ async fn report(State(state): State<AppState>, UrlPath(id): UrlPath<String>) -> 
             format!("report {id} not found"),
         )),
     }
+}
+
+/* ------------------------------------------------------------------ tax --- */
+
+#[derive(Deserialize)]
+struct TaxQuery {
+    realized_gains: Option<f64>,
+    realized_losses: Option<f64>,
+    exemption: Option<f64>,
+    tax_rate: Option<f64>,
+    health_rate: Option<f64>,
+    year: Option<i32>,
+    as_of: Option<String>,
+}
+
+/// Slovak capital-gains estimate + tax-loss harvesting plan from the live portfolio.
+async fn tax_harvest(State(state): State<AppState>, Query(q): Query<TaxQuery>) -> ApiResult {
+    let defaults = invest_core::tax::TaxArgs::default();
+    let args = invest_core::tax::TaxArgs {
+        realized_gains: q.realized_gains.unwrap_or(defaults.realized_gains),
+        realized_losses: q.realized_losses.unwrap_or(defaults.realized_losses),
+        exemption: q.exemption.unwrap_or(defaults.exemption),
+        tax_rate: q.tax_rate.unwrap_or(defaults.tax_rate),
+        health_rate: q.health_rate.unwrap_or(defaults.health_rate),
+        year: q.year,
+        as_of: q.as_of,
+    };
+    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
+    let plan = invest_core::tax::plan_harvest(&p.positions, &args, Utc::now());
+    let markdown = invest_core::tax::render_markdown(&plan);
+    ok(json!({ "plan": plan, "markdown": markdown }))
 }
 
 /* ---------------------------------------------------------------- brokers --- */

@@ -1026,6 +1026,87 @@
     }
   }
 
+  /* ------------------------------------------------------------- tax (SK) --- */
+  const TAX_PREFS_KEY = 'invest.taxPrefs';
+  const taxField = (id) => document.getElementById(id);
+  function applyTaxPrefs() {
+    try {
+      const prefs = JSON.parse(localStorage.getItem(TAX_PREFS_KEY) || 'null');
+      if (!prefs) return;
+      for (const [id, value] of Object.entries(prefs)) {
+        const input = taxField(id);
+        if (input && value !== undefined && value !== null) input.value = value;
+      }
+    } catch (_) { /* ignore */ }
+  }
+  function saveTaxPrefs() {
+    const prefs = {};
+    for (const id of ['taxGains', 'taxLosses', 'taxExemption', 'taxYear', 'taxRate', 'taxHealthRate']) {
+      const input = taxField(id);
+      if (input) prefs[id] = input.value;
+    }
+    localStorage.setItem(TAX_PREFS_KEY, JSON.stringify(prefs));
+    notify('Daňové predvoľby uložené.');
+  }
+  async function loadTax(event) {
+    if (event) event.preventDefault();
+    const params = new URLSearchParams();
+    const value = (id) => (taxField(id) ? taxField(id).value.trim() : '');
+    if (value('taxGains') !== '') params.set('realized_gains', value('taxGains'));
+    if (value('taxLosses') !== '') params.set('realized_losses', value('taxLosses'));
+    if (value('taxExemption') !== '') params.set('exemption', value('taxExemption'));
+    if (value('taxRate') !== '') params.set('tax_rate', value('taxRate'));
+    if (value('taxHealthRate') !== '') params.set('health_rate', value('taxHealthRate'));
+    if (value('taxYear') !== '') params.set('year', value('taxYear'));
+    try {
+      const data = await api('/tax?' + params.toString());
+      renderTax(data.plan, data.markdown);
+    } catch (error) {
+      notify('Daňová kalkulačka zlyhala: ' + error.message, 'error');
+    }
+  }
+  function moneyEur(value) {
+    const n = Number(value || 0);
+    return (n < 0 ? '-' : '') + n.toLocaleString('sk-SK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EUR';
+  }
+  function renderTax(plan, markdown) {
+    const host = taxField('taxResult');
+    if (!host) return;
+    host.hidden = false;
+    const before = plan.tax_without_harvest;
+    const after = plan.tax_with_harvest;
+    const summary = taxField('taxSummary');
+    summary.textContent = '';
+    const stat = (label, value, cls) => node('div', { class: 'stat' },
+      node('div', { class: 'stat-label', text: label }),
+      node('div', { class: 'stat-value ' + (cls || ''), text: value }));
+    summary.append(
+      stat('Bez harvestingu', moneyEur(before.total_levies), 'neg'),
+      stat('S harvestingom', moneyEur(after.total_levies), 'pos'),
+      stat('Úspora', moneyEur(plan.max_savings), 'pos'),
+      stat('Základ dane po', moneyEur(after.tax_base))
+    );
+    const tbody = taxField('taxCandidates').querySelector('tbody');
+    tbody.textContent = '';
+    for (const c of plan.candidates || []) {
+      tbody.append(node('tr', {},
+        node('td', { class: 'symbol-chip', text: c.symbol }),
+        node('td', { class: 'num', text: String(c.quantity) }),
+        node('td', { class: 'num neg', text: moneyEur(-c.unrealized_loss) }),
+        node('td', { class: 'num', text: String(c.held_days) }),
+        node('td', { class: 'num pos', text: moneyEur(c.useful_loss) }),
+        node('td', { text: c.status })));
+    }
+    if (!plan.candidates || plan.candidates.length === 0) {
+      tbody.append(node('tr', {}, node('td', { colspan: '6', text: 'Žiadne otvorené stratové pozície.' })));
+    }
+    taxField('taxMarkdown').textContent = markdown || '';
+    const notes = taxField('taxNotes');
+    notes.textContent = '';
+    for (const note of plan.notes || []) notes.append(node('li', { class: 'hint', text: note }));
+    taxField('taxStatus').textContent = 'Predaj do: ' + plan.sell_by + ' · ' + plan.year;
+  }
+
   /* ---------------------------------------------------------------- tabs --- */
   const loaded = new Set();
   function onTabShown(name) {
@@ -1039,6 +1120,7 @@
     if (name === 'settings') loadSettings();
     if (name === 'schedule') api('/schedule').then((s) => fillSchedule(s)).catch(() => {});
     if (name === 'training') loadTraining();
+    if (name === 'tax') { applyTaxPrefs(); loadTax(); }
   }
 
   async function refreshAll() {
@@ -1058,6 +1140,8 @@
   $('#btn-export-training').addEventListener('click', exportTraining);
   $('#btn-merge-training').addEventListener('click', mergeTraining);
   $('#btn-update').addEventListener('click', checkUpdate);
+  $('#taxForm').addEventListener('submit', loadTax);
+  $('#btn-tax-save').addEventListener('click', saveTaxPrefs);
 
   /* ----------------------------------------------------------------- init --- */
   (async () => {

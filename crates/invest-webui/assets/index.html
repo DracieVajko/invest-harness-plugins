@@ -37,6 +37,7 @@
     <button class="tab" data-tab="settings" id="tabbtn-settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" type="button">Settings</button>
     <button class="tab" data-tab="schedule" id="tabbtn-schedule" role="tab" aria-selected="false" aria-controls="tab-schedule" tabindex="-1" type="button">Schedule</button>
     <button class="tab" data-tab="training" id="tabbtn-training" role="tab" aria-selected="false" aria-controls="tab-training" tabindex="-1" type="button">Training data</button>
+    <button class="tab" data-tab="tax" id="tabbtn-tax" role="tab" aria-selected="false" aria-controls="tab-tax" tabindex="-1" type="button">Tax (SK)</button>
     <button class="tab" data-tab="support" id="tabbtn-support" role="tab" aria-selected="false" aria-controls="tab-support" tabindex="-1" type="button">Support</button>
   </nav>
 
@@ -155,6 +156,65 @@
         </div>
         <button class="btn btn-primary" id="btn-merge-training" type="button">Merge into training pack</button>
         <p class="help-text">Shared packs: <a href="https://github.com/DracieVajko/portfolio-training-pack" rel="noopener" target="_blank">portfolio-training-pack</a></p>
+      </div>
+    </section>
+
+    <!-- ============================================================= tax (SK) -->
+    <section class="tab-content" id="tab-tax" role="tabpanel" aria-labelledby="tabbtn-tax" tabindex="0">
+      <div class="card">
+        <h2>Slovenská daňová kalkulačka</h2>
+        <p class="section-lead">Odhad dane a odvodov z predaja cenných papierov držaných kratšie ako jeden rok a plán daňovo-stratovej optimalizácie (tax-loss harvesting). Nie je to daňové poradenstvo.</p>
+        <form id="taxForm" class="form-grid">
+          <div class="field">
+            <label for="taxGains">Realizované výnosy z krátkodobých predajov (EUR)</label>
+            <input type="number" id="taxGains" step="0.01" min="0" value="0">
+            <p class="help-text">Súčet kladných rozdielov z predajov držaných &lt; 1 rok (z brokera).</p>
+          </div>
+          <div class="field">
+            <label for="taxLosses">Realizované straty z krátkodobých predajov (EUR)</label>
+            <input type="number" id="taxLosses" step="0.01" min="0" value="0">
+            <p class="help-text">Už uplatnené straty v tej istej kategórii.</p>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="taxExemption">Oslobodenie (EUR)</label>
+              <input type="number" id="taxExemption" step="1" min="0" value="500">
+            </div>
+            <div class="field">
+              <label for="taxYear">Daňový rok</label>
+              <input type="number" id="taxYear" step="1" min="2020" max="2100" placeholder="aktuálny">
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="taxRate">Daň z príjmu (%)</label>
+              <input type="number" id="taxRate" step="0.5" min="0" max="100" value="19">
+            </div>
+            <div class="field">
+              <label for="taxHealthRate">Zdravotné odvody (%)</label>
+              <input type="number" id="taxHealthRate" step="0.5" min="0" max="100" value="16">
+            </div>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-primary" type="submit">Vypočítať</button>
+            <button class="btn btn-secondary" id="btn-tax-save" type="button">Uložiť nastavenia dane</button>
+          </div>
+        </form>
+        <p class="help-text" id="taxStatus"></p>
+      </div>
+      <div id="taxResult" hidden>
+        <div class="stat-grid" id="taxSummary"></div>
+        <div class="card">
+          <h2>Plán predaja stratových pozícií</h2>
+          <div class="table-wrap">
+            <table id="taxCandidates">
+              <thead><tr><th scope="col">Symbol</th><th scope="col">Množstvo</th><th scope="col">Strata</th><th scope="col">Držané (dni)</th><th scope="col">Využiteľná strata</th><th scope="col">Stav</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <pre class="output" id="taxMarkdown"></pre>
+          <ul class="list" id="taxNotes"></ul>
+        </div>
       </div>
     </section>
 

@@ -39,6 +39,7 @@ Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin
 | `invest_news` | Recent news (`hours`, `symbols`) |
 | `invest_broker_sync` | Sync positions (`broker`: trading212 / all) |
 | `invest_reports` | List or read recent reports (`limit`, `read`, `format`) |
+| `invest_tax` | Slovak tax and tax-loss harvesting estimate (`realized_gains`, `realized_losses`, `exemption`, `tax_rate`, `health_rate`, `format`) |
 
 `config_read` and `config_write` are internal tools used by the settings page; the assistant cannot call them.
 

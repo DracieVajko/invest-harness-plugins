@@ -175,6 +175,7 @@ const TOOL_MAP = {
   invest_news: 'get_news',
   invest_broker_sync: 'sync_broker',
   invest_reports: 'get_reports',
+  invest_tax: 'tax_harvest',
 };
 
 class InvestWorker {

@@ -103,6 +103,20 @@ List recent reports, or read the latest one.
 - `read`: boolean (default `false`) - return the latest report's content
 - `format`: `"markdown"` | `"json"` | `"html"` (default `"markdown"`)
 
+### `invest_tax`
+Slovak (SK) tax estimator and tax-loss harvesting plan for securities held
+under one year. Returns the tax base after the 500 EUR exemption, 19 % income
+tax and 16 % health contribution, the bill before/after harvesting and which
+open loss positions are useful to sell before 31 December.
+
+**Parameters:**
+- `realized_gains` / `realized_losses`: number (EUR, short-term sales this year)
+- `exemption`: number (default 500)
+- `tax_rate` / `health_rate`: number % (default 19 / 16)
+- `year`, `as_of` (`YYYY-MM-DD`), `format` (`markdown` | `json`)
+
+Informational only, not tax advice.
+
 ## Notes
 
 - The portfolio is empty until a broker is synced or positions exist; most

@@ -37,6 +37,7 @@ const TOOLS = {
   invest_build_pie: BUDGET.slow,
   invest_alerts: BUDGET.normal,
   invest_analyze: BUDGET.slow,
+  invest_tax: BUDGET.fast,
 };
 
 class PluginError extends Error {

@@ -512,6 +512,18 @@ impl McpServer {
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
+            "tax_harvest" => {
+                let tax_args: invest_core::tax::TaxArgs = serde_json::from_value(args.clone())
+                    .map_err(|e| anyhow::anyhow!("invalid tax arguments: {e}"))?;
+                let p = self.engine.portfolio.refresh().await?;
+                let plan =
+                    invest_core::tax::plan_harvest(&p.positions, &tax_args, chrono::Utc::now());
+                if args.get("format").and_then(|v| v.as_str()) == Some("json") {
+                    Ok(serde_json::to_string_pretty(&plan)?)
+                } else {
+                    Ok(invest_core::tax::render_markdown(&plan))
+                }
+            }
             other => anyhow::bail!("Unknown tool: {}", other),
         }
     }
@@ -616,6 +628,23 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "hours": { "type": "integer", "default": 28 },
                     "symbols": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        }),
+        json!({
+            "name": "tax_harvest",
+            "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: net short-term securities gains and losses, 500 EUR exemption, 19% income tax + 16% health contribution, and which open loss positions held less than one year are worth selling before 31 December. Informational only, not tax advice.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "realized_gains": { "type": "number", "description": "Realized short-term securities gains in EUR this year (from broker tax report)", "default": 0 },
+                    "realized_losses": { "type": "number", "description": "Realized short-term securities losses in EUR this year", "default": 0 },
+                    "exemption": { "type": "number", "description": "Annual exemption on net securities income", "default": 500 },
+                    "tax_rate": { "type": "number", "description": "Income tax rate in percent", "default": 19 },
+                    "health_rate": { "type": "number", "description": "Health contribution rate in percent", "default": 16 },
+                    "year": { "type": "integer", "description": "Tax year (defaults to the current year)" },
+                    "as_of": { "type": "string", "description": "Reference date YYYY-MM-DD for holding-period tests (defaults to today)" },
+                    "format": { "type": "string", "enum": ["markdown", "json"], "default": "markdown" }
                 }
             }
         }),

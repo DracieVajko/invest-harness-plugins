@@ -98,6 +98,7 @@ function startHost() {
       if (url.pathname === '/api/training/merge') return send(200, { ok: true, added: payload.items.length, skipped: 0, total: payload.items.length });
       if (url.pathname === '/api/update') return send(200, { checked: true, current: '0.1.0', latest: '0.2.0', update_available: true, url: 'https://github.com/DracieVajko/invest-harness-plugins/releases' });
       if (url.pathname === '/api/analyze') return send(200, { run_id: 'new-run-id', report: { id: 'new-run-id' }, markdown: '# Report' });
+      if (url.pathname === '/api/tax') return send(200, { plan: { year: 2026, as_of: '2026-12-23', sell_by: '2026-12-31', tax_without_harvest: { tax_base: 1480, total_levies: 518, income_tax: 281.2, health_contribution: 236.8, net_short_term: 1980, exemption_used: 500 }, tax_with_harvest: { tax_base: 480, total_levies: 168, income_tax: 91.2, health_contribution: 76.8, net_short_term: 980, exemption_used: 500 }, max_savings: 350, candidates: [{ symbol: 'LOSS', quantity: 10, unrealized_loss: 1000, held_days: 100, short_term: true, useful_loss: 1000, status: 'useful' }], notes: ['Informational estimate, not tax advice.'] }, markdown: '# Tax estimate' });
       if (url.pathname === '/api/sync') return send(200, { results: [{ broker: 'trading212', positions: 1, cash: '49694.37' }] });
       return send(404, { error: 'not found: ' + url.pathname });
     });
@@ -131,7 +132,7 @@ test.describe('webui', () => {
   test('loads with no errors and renders every overview widget', async ({ page }) => {
     const errors = await open(page);
     await expect(page).toHaveTitle(/Invest WebUI/);
-    await expect(page.locator('.tab')).toHaveCount(7);
+    await expect(page.locator('.tab')).toHaveCount(8);
     for (const id of ['health', 'value', 'trend', 'pnl', 'risk', 'allocation', 'market', 'alerts', 'schedule', 'runs']) {
       await expect(page.locator(`.widget[data-widget="${id}"]`)).toBeVisible();
     }
@@ -270,13 +271,29 @@ test.describe('webui', () => {
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(after);
   });
 
+  test('tax (SK) tab calculates levies and harvest plan from the API', async ({ page }) => {
+    await open(page);
+    await page.locator('.tab[data-tab="tax"]').click();
+    await page.locator('#taxGains').fill('1980');
+    await page.locator('#taxLosses').fill('1000');
+    await page.locator('#taxForm button[type="submit"]').click();
+    await expect(page.locator('#taxResult')).toBeVisible();
+    await expect(page.locator('#taxSummary')).toContainText('518,00 EUR');
+    await expect(page.locator('#taxSummary')).toContainText('350,00 EUR');
+    await expect(page.locator('#taxCandidates tbody')).toContainText('LOSS');
+    await expect(page.locator('#taxMarkdown')).toContainText('Tax estimate');
+    const request = host.requests.filter((r) => r.path.startsWith('/api/tax?')).pop();
+    expect(request.path).toContain('realized_gains=1980');
+    expect(request.path).toContain('realized_losses=1000');
+  });
+
   test('axe WCAG 2.2 AA passes in light and dark', async ({ page }) => {
     await open(page);
     await page.addScriptTag({ content: axeSource });
     const failures = [];
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      for (const tab of ['overview', 'portfolio', 'reports', 'settings', 'schedule', 'training', 'support']) {
+      for (const tab of ['overview', 'portfolio', 'reports', 'settings', 'schedule', 'training', 'tax', 'support']) {
         await page.locator(`.tab[data-tab="${tab}"]`).click();
         await page.waitForTimeout(120);
         const violations = await page.evaluate(async () => {
@@ -293,7 +310,7 @@ test.describe('webui', () => {
     await open(page);
     for (const width of [320, 375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const tab of ['overview', 'portfolio', 'reports', 'settings', 'schedule', 'training', 'support']) {
+      for (const tab of ['overview', 'portfolio', 'reports', 'settings', 'schedule', 'training', 'tax', 'support']) {
         await page.locator(`.tab[data-tab="${tab}"]`).click();
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         expect(overflow, `${tab} at ${width}px`).toBeLessThanOrEqual(1);

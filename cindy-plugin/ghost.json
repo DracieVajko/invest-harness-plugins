@@ -4,7 +4,7 @@
   "name": "Invest Connector",
   "description": "Portfolio analysis for your holdings: signals, risk, pie allocation, alerts, news, broker sync. Runs a local Rust engine (bundled MCP server) - no cloud model needed.",
   "whenToUse": "Use when the user wants to analyze their portfolio, generate trading signals, assess risk, build a pie allocation, check boundary alerts, read recent news, sync a broker or read earlier reports.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "icon": "assets/icon.png",
   "minCindyVersion": "0.1.143",
   "entry": "main.js",
@@ -293,6 +293,52 @@
       }
     },
     {
+      "name": "invest_tax",
+      "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: short-term securities gains/losses, 500 EUR exemption, 19% tax + 16% health contribution, and which open loss positions held under one year are worth selling by 31 December. Informational only, not tax advice.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "realized_gains": {
+            "type": "number",
+            "description": "Realized short-term securities gains in EUR this year",
+            "default": 0
+          },
+          "realized_losses": {
+            "type": "number",
+            "description": "Realized short-term securities losses in EUR this year",
+            "default": 0
+          },
+          "exemption": {
+            "type": "number",
+            "default": 500
+          },
+          "tax_rate": {
+            "type": "number",
+            "default": 19
+          },
+          "health_rate": {
+            "type": "number",
+            "default": 16
+          },
+          "year": {
+            "type": "integer"
+          },
+          "as_of": {
+            "type": "string",
+            "description": "Reference date YYYY-MM-DD for holding-period tests"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json"
+            ],
+            "default": "markdown"
+          }
+        }
+      }
+    },
+    {
       "name": "config_read",
       "description": "Internal settings-page configuration read (not callable by the assistant).",
       "parameters": {
@@ -350,5 +396,5 @@
       }
     ]
   },
-  "releaseNotes": "Compared to 0.1.1: the plugin listing README was rewritten (install steps, tool table, settings page, privacy) and the bundled engine binary was rebuilt from the current source. No functional changes."
+  "releaseNotes": "Compared to 0.1.2: new invest_tax tool - Slovak (SK) tax estimator and tax-loss harvesting plan (short-term gains/losses, 500 EUR exemption, 19% tax + 16% health contribution, useful loss positions before 31 December; informational only). Also refreshed README and bundled engine binary."
 }
