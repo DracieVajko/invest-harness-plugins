@@ -633,15 +633,16 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "tax_harvest",
-            "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: net short-term securities gains and losses, 500 EUR exemption, 19% income tax + 16% health contribution, and which open loss positions held less than one year are worth selling before 31 December. Informational only, not tax advice.",
+            "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: net short-term securities gains and losses, 500 EUR exemption, 2026 progressive income tax 19/25/30/35% stacked on other taxable income plus 16% health contribution, and which open loss positions (held one year or less, strict calendar test) are worth selling before 31 December. Excess losses are disregarded (no carry-forward). Informational only, not tax advice.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "realized_gains": { "type": "number", "description": "Realized short-term securities gains in EUR this year (from broker tax report)", "default": 0 },
                     "realized_losses": { "type": "number", "description": "Realized short-term securities losses in EUR this year", "default": 0 },
                     "exemption": { "type": "number", "description": "Annual exemption on net securities income", "default": 500 },
-                    "tax_rate": { "type": "number", "description": "Income tax rate in percent", "default": 19 },
-                    "health_rate": { "type": "number", "description": "Health contribution rate in percent", "default": 16 },
+                    "tax_rate": { "type": "number", "description": "Optional flat income tax rate %; omit to use 2026 progressive bands 19/25/30/35" },
+                    "other_taxable_income": { "type": "number", "description": "Rest of annual tax base before this securities gain (for progressive stacking)", "default": 0 },
+                    "health_rate": { "type": "number", "description": "Health contribution rate in percent (confirm applicability)", "default": 16 },
                     "year": { "type": "integer", "description": "Tax year (defaults to the current year)" },
                     "as_of": { "type": "string", "description": "Reference date YYYY-MM-DD for holding-period tests (defaults to today)" },
                     "format": { "type": "string", "enum": ["markdown", "json"], "default": "markdown" }

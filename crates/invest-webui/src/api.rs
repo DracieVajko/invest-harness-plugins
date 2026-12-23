@@ -389,6 +389,7 @@ struct TaxQuery {
     realized_losses: Option<f64>,
     exemption: Option<f64>,
     tax_rate: Option<f64>,
+    other_taxable_income: Option<f64>,
     health_rate: Option<f64>,
     year: Option<i32>,
     as_of: Option<String>,
@@ -401,7 +402,10 @@ async fn tax_harvest(State(state): State<AppState>, Query(q): Query<TaxQuery>) -
         realized_gains: q.realized_gains.unwrap_or(defaults.realized_gains),
         realized_losses: q.realized_losses.unwrap_or(defaults.realized_losses),
         exemption: q.exemption.unwrap_or(defaults.exemption),
-        tax_rate: q.tax_rate.unwrap_or(defaults.tax_rate),
+        tax_rate: q.tax_rate.or(defaults.tax_rate),
+        other_taxable_income: q
+            .other_taxable_income
+            .unwrap_or(defaults.other_taxable_income),
         health_rate: q.health_rate.unwrap_or(defaults.health_rate),
         year: q.year,
         as_of: q.as_of,

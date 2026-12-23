@@ -105,14 +105,20 @@ List recent reports, or read the latest one.
 
 ### `invest_tax`
 Slovak (SK) tax estimator and tax-loss harvesting plan for securities held
-under one year. Returns the tax base after the 500 EUR exemption, 19 % income
-tax and 16 % health contribution, the bill before/after harvesting and which
-open loss positions are useful to sell before 31 December.
+one year or less (strict calendar test: the exact anniversary is still taxable;
+admission to a regulated market for >1 year is assumed for older listings).
+Returns the tax base after the 500 EUR exemption, 2026 progressive income tax
+(19 / 25 / 30 / 35 % stacked on other taxable income) and 16 % health
+contribution (confirm with your health insurer), the bill before/after
+harvesting, and which open loss positions are useful to sell before
+31 December. Excess losses are disregarded - no carry-forward.
 
 **Parameters:**
 - `realized_gains` / `realized_losses`: number (EUR, short-term sales this year)
 - `exemption`: number (default 500)
-- `tax_rate` / `health_rate`: number % (default 19 / 16)
+- `other_taxable_income`: number (default 0) - rest of annual tax base for progressive bands
+- `tax_rate`: optional flat % override (omit for 2026 bands 19/25/30/35)
+- `health_rate`: number % (default 16)
 - `year`, `as_of` (`YYYY-MM-DD`), `format` (`markdown` | `json`)
 
 Informational only, not tax advice.

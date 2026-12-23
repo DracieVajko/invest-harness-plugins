@@ -3,11 +3,17 @@
 //! Rules implemented (for information, not tax advice):
 //! - Only gains/losses on securities held less than one year are taxable
 //!   (the one-year holding test, § 8(1)(e) Income Tax Act).
-//! - Short-term losses offset short-term gains first; excess is carried
-//!   forward, it cannot offset other income types.
-//! - The first 500 EUR of the positive net result is exempt.
-//! - The remaining tax base is charged income tax (19 % default) and the
-//!   health contribution (16 % default as used in the press example).
+//! - Short-term losses offset short-term gains of the same type; an excess
+//!   loss is disregarded (Act 595/2003 § 8(2)) - no carry-forward or offset
+//!   against other income types.
+//! - The first 500 EUR of the positive net result is exempt (§ 9(1)(i)).
+//! - The remaining tax base is charged progressive 2026 income tax
+//!   (19 / 25 / 30 / 35 %) stacked on other taxable income, plus the 16 %
+//!   health contribution when applicable. A flat `tax_rate` can override
+//!   the bands for what-if modelling.
+//! - Time test (§ 9(1)(k)): held MORE than one calendar year AND admitted to
+//!   a regulated market for more than one year. We only know the acquisition
+//!   date, so the admission test is assumed to pass for older listings.
 //! - Harvesting candidate losses are unrealized losses on positions held
 //!   less than one year; only losses needed to reduce a positive taxable
 //!   base are flagged as useful.
@@ -21,10 +27,16 @@ use serde::{Deserialize, Serialize};
 use crate::Position;
 
 pub const DEFAULT_EXEMPTION_EUR: f64 = 500.0;
-pub const DEFAULT_TAX_RATE_PCT: f64 = 19.0;
 pub const DEFAULT_HEALTH_RATE_PCT: f64 = 16.0;
-/// Securities held for at least this many days pass the one-year test.
-pub const LONG_TERM_DAYS: i64 = 365;
+/// 2026 income-tax bands (upper bound of the base, rate %). The highest
+/// threshold is open-ended. Thresholds are 154.8x / 212.4x / 264x the 2026
+/// subsistence minimum; confirm them with the Financial Administration.
+pub const TAX_BANDS_2026: [(Option<f64>, f64); 4] = [
+    (Some(43_983.32), 19.0),
+    (Some(60_349.21), 25.0),
+    (Some(75_010.32), 30.0),
+    (None, 35.0),
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TaxArgs {
@@ -37,9 +49,14 @@ pub struct TaxArgs {
     /// Annual exemption on net securities income (500 EUR).
     #[serde(default = "default_exemption")]
     pub exemption: f64,
-    /// Income tax rate in percent (19 % in the basic band).
-    #[serde(default = "default_tax_rate")]
-    pub tax_rate: f64,
+    /// Optional flat income-tax rate in percent. When omitted, the 2026
+    /// progressive bands are used on `other_taxable_income + tax base`.
+    #[serde(default)]
+    pub tax_rate: Option<f64>,
+    /// Rest of the taxpayer's annual tax base before adding this securities
+    /// gain (used to find the progressive bracket).
+    #[serde(default)]
+    pub other_taxable_income: f64,
     /// Health contribution rate in percent.
     #[serde(default = "default_health_rate")]
     pub health_rate: f64,
@@ -54,9 +71,6 @@ pub struct TaxArgs {
 fn default_exemption() -> f64 {
     DEFAULT_EXEMPTION_EUR
 }
-fn default_tax_rate() -> f64 {
-    DEFAULT_TAX_RATE_PCT
-}
 fn default_health_rate() -> f64 {
     DEFAULT_HEALTH_RATE_PCT
 }
@@ -67,7 +81,8 @@ impl Default for TaxArgs {
             realized_gains: 0.0,
             realized_losses: 0.0,
             exemption: DEFAULT_EXEMPTION_EUR,
-            tax_rate: DEFAULT_TAX_RATE_PCT,
+            tax_rate: None,
+            other_taxable_income: 0.0,
             health_rate: DEFAULT_HEALTH_RATE_PCT,
             year: None,
             as_of: None,
@@ -87,7 +102,9 @@ pub struct TaxResult {
     pub income_tax: f64,
     pub health_contribution: f64,
     pub total_levies: f64,
-    pub carry_forward_loss: f64,
+    /// Excess loss over gains in the short-term bucket. Under § 8(2) it is
+    /// disregarded (cannot create a tax loss or be carried forward).
+    pub disregarded_loss: f64,
 }
 
 impl TaxResult {
@@ -111,7 +128,11 @@ pub fn calculate(args: &TaxArgs, as_of: NaiveDate) -> TaxResult {
     let exemption = args.exemption.max(0.0);
     let exemption_used = net_positive.min(exemption);
     let tax_base = round2(net_positive - exemption_used);
-    let income_tax = round2(tax_base * args.tax_rate.max(0.0) / 100.0);
+    let other = args.other_taxable_income.max(0.0);
+    let income_tax = round2(match args.tax_rate {
+        Some(rate) => tax_base * rate.max(0.0) / 100.0,
+        None => income_tax_for(other + tax_base) - income_tax_for(other),
+    });
     let health = round2(tax_base * args.health_rate.max(0.0) / 100.0);
     TaxResult {
         year,
@@ -123,8 +144,29 @@ pub fn calculate(args: &TaxArgs, as_of: NaiveDate) -> TaxResult {
         income_tax,
         health_contribution: health,
         total_levies: round2(income_tax + health),
-        carry_forward_loss: round2((-net).max(0.0)),
+        disregarded_loss: round2((-net).max(0.0)),
     }
+}
+
+/// Progressive 2026 income tax on a total tax base (EUR).
+pub fn income_tax_for(base: f64) -> f64 {
+    let base = base.max(0.0);
+    let mut tax = 0.0;
+    let mut lower = 0.0;
+    for (cap, rate) in TAX_BANDS_2026 {
+        if base <= lower {
+            break;
+        }
+        let upper = cap.map(|c| c.min(base)).unwrap_or(base);
+        if upper > lower {
+            tax += (upper - lower) * rate / 100.0;
+            lower = upper;
+        }
+        if cap.is_none() {
+            break;
+        }
+    }
+    round2(tax)
 }
 
 /// One open position that could realize a short-term loss if sold.
@@ -184,7 +226,9 @@ pub fn plan_harvest(
         }
         let acquired = pos.first_purchased.date_naive();
         let held_days = (as_of - acquired).num_days().max(0);
-        let short_term = held_days < LONG_TERM_DAYS;
+        // § 9(1)(k): the period from acquisition to sale must be MORE than one
+        // calendar year; the exact anniversary is still taxable.
+        let short_term = !more_than_one_year(acquired, as_of);
         candidates.push(HarvestCandidate {
             symbol: pos.symbol.clone(),
             quantity,
@@ -210,7 +254,7 @@ pub fn plan_harvest(
     for candidate in &mut candidates {
         if !candidate.short_term {
             candidate.status = format!(
-                "long-term (held {} days) - not in the taxable bucket",
+                "long-term (>1 year, held {} days) - not in the taxable bucket",
                 candidate.held_days
             );
             continue;
@@ -225,7 +269,7 @@ pub fn plan_harvest(
             };
         } else if useful + 0.005 < candidate.unrealized_loss {
             candidate.status = format!(
-                "partially useful: {} of {} assumed to lower the base, rest is carry-forward",
+                "partially useful: {} of {} lowers the base, excess is disregarded (no carry-forward)",
                 fmt_eur(useful),
                 fmt_eur(candidate.unrealized_loss)
             );
@@ -254,8 +298,19 @@ pub fn plan_harvest(
         ));
     }
     if before.tax_base <= 0.0 {
-        notes.push("No positive taxable base: harvesting more losses does not save tax this year, it only creates a carry-forward loss.".into());
+        notes.push("No positive taxable base: harvesting losses does not save tax this year; an excess loss is disregarded (no carry-forward under § 8(2)).".into());
     }
+    if args.tax_rate.is_none() {
+        notes.push("Income tax uses the 2026 progressive bands 19 / 25 / 30 / 35 % stacked on other taxable income (pass tax_rate to model a flat rate).".into());
+    }
+    if after.disregarded_loss > 0.0 {
+        notes.push(format!(
+            "{} of excess loss is disregarded for this year; it cannot be carried forward.",
+            fmt_eur(after.disregarded_loss)
+        ));
+    }
+    notes.push("Assumes the security was admitted to a regulated market more than one year before sale; check admission dates for recent listings (§ 9(1)(k)).".into());
+    notes.push("Health contribution is modelled at the rate supplied (16 % default, as in the press example); applicability and rate depend on your health insurer (8 % if disabled).".into());
 
     HarvestPlan {
         year,
@@ -271,6 +326,14 @@ pub fn plan_harvest(
 
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
+}
+
+/// True when `sale` is strictly after the one-year anniversary of `acquired`.
+fn more_than_one_year(acquired: NaiveDate, sale: NaiveDate) -> bool {
+    match acquired.checked_add_months(chrono::Months::new(12)) {
+        Some(anniversary) => sale > anniversary,
+        None => false,
+    }
 }
 
 pub fn fmt_eur(value: f64) -> String {
@@ -299,12 +362,12 @@ pub fn render_markdown(plan: &HarvestPlan) -> String {
         plan.year, plan.as_of
     ));
     md.push_str(&format!(
-        "| | Without harvesting | With harvesting |\n|---|---:|---:|\n| Net short-term result | {} | {} |\n| Exemption used | {} | {} |\n| Tax base | {} | {} |\n| Income tax ({:.0} %) | {} | {} |\n| Health contribution ({:.0} %) | {} | {} |\n| **Total levies** | **{}** | **{}** |\n\n",
+        "| | Without harvesting | With harvesting |\n|---|---:|---:|\n| Net short-term result | {} | {} |\n| Exemption used | {} | {} |\n| Tax base | {} | {} |\n| Income tax | {} | {} |\n| Health contribution | {} | {} |\n| **Total levies** | **{}** | **{}** |\n\n",
         fmt_eur(before.net_short_term), fmt_eur(after.net_short_term),
         fmt_eur(before.exemption_used), fmt_eur(after.exemption_used),
         fmt_eur(before.tax_base), fmt_eur(after.tax_base),
-        tax_rate_label(plan), fmt_eur(before.income_tax), fmt_eur(after.income_tax),
-        health_rate_label(plan), fmt_eur(before.health_contribution), fmt_eur(after.health_contribution),
+        fmt_eur(before.income_tax), fmt_eur(after.income_tax),
+        fmt_eur(before.health_contribution), fmt_eur(after.health_contribution),
         fmt_eur(before.total_levies), fmt_eur(after.total_levies),
     ));
     md.push_str(&format!(
@@ -333,23 +396,6 @@ pub fn render_markdown(plan: &HarvestPlan) -> String {
         md.push_str(&format!("- {note}\n"));
     }
     md
-}
-
-fn tax_rate_label(plan: &HarvestPlan) -> f64 {
-    if plan.tax_without_harvest.tax_base > 0.0 {
-        (plan.tax_without_harvest.income_tax / plan.tax_without_harvest.tax_base * 100.0).round()
-    } else {
-        DEFAULT_TAX_RATE_PCT
-    }
-}
-
-fn health_rate_label(plan: &HarvestPlan) -> f64 {
-    if plan.tax_without_harvest.tax_base > 0.0 {
-        (plan.tax_without_harvest.health_contribution / plan.tax_without_harvest.tax_base * 100.0)
-            .round()
-    } else {
-        DEFAULT_HEALTH_RATE_PCT
-    }
 }
 
 #[cfg(test)]
@@ -406,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn losses_above_gains_create_carry_forward_not_negative_tax() {
+    fn losses_above_gains_are_disregarded_without_carry_forward() {
         let r = calculate(
             &TaxArgs {
                 realized_gains: 300.0,
@@ -417,7 +463,80 @@ mod tests {
         );
         assert_eq!(r.tax_base, 0.0);
         assert_eq!(r.total_levies, 0.0);
-        assert_eq!(r.carry_forward_loss, 200.0);
+        assert_eq!(r.disregarded_loss, 200.0);
+    }
+
+    #[test]
+    fn holding_period_is_strictly_more_than_one_calendar_year() {
+        assert!(!more_than_one_year(date("2025-12-23"), date("2026-12-23")));
+        assert!(more_than_one_year(date("2025-12-23"), date("2026-12-24")));
+        assert!(!more_than_one_year(date("2024-03-01"), date("2025-02-28")));
+        assert!(more_than_one_year(date("2024-03-01"), date("2025-03-02")));
+
+        let mut positions = HashMap::new();
+        positions.insert(
+            "EDGE".into(),
+            position("EDGE", dec!(10), dec!(100), dec!(60), "2025-12-23"),
+        );
+        positions.insert(
+            "OVER".into(),
+            position("OVER", dec!(10), dec!(100), dec!(60), "2025-12-22"),
+        );
+        let plan = plan_harvest(
+            &positions,
+            &TaxArgs {
+                realized_gains: 2000.0,
+                ..Default::default()
+            },
+            DateTime::parse_from_rfc3339("2026-12-23T10:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
+        let edge = plan.candidates.iter().find(|c| c.symbol == "EDGE").unwrap();
+        assert!(edge.short_term, "exact anniversary is still taxable");
+        let over = plan.candidates.iter().find(|c| c.symbol == "OVER").unwrap();
+        assert!(!over.short_term, "one day past the anniversary is exempt");
+        assert!(plan
+            .notes
+            .iter()
+            .any(|n| n.contains("admitted to a regulated market")));
+    }
+
+    #[test]
+    fn progressive_2026_income_tax_is_stacked_on_other_income() {
+        let high = calculate(
+            &TaxArgs {
+                realized_gains: 50_000.0,
+                ..Default::default()
+            },
+            date("2026-12-23"),
+        );
+        assert_eq!(high.tax_base, 49_500.0);
+        // 43 983.32 * 19 % + (49 500 - 43 983.32) * 25 %
+        assert_eq!(high.income_tax, 9736.0);
+        assert_eq!(high.health_contribution, 7920.0);
+
+        let stacked = calculate(
+            &TaxArgs {
+                realized_gains: 14_980.0,
+                other_taxable_income: 43_983.32,
+                ..Default::default()
+            },
+            date("2026-12-23"),
+        );
+        assert_eq!(stacked.tax_base, 14_480.0);
+        // Entire securities base falls in the 25 % band.
+        assert_eq!(stacked.income_tax, 3620.0);
+
+        let flat = calculate(
+            &TaxArgs {
+                realized_gains: 50_000.0,
+                tax_rate: Some(19.0),
+                ..Default::default()
+            },
+            date("2026-12-23"),
+        );
+        assert_eq!(flat.income_tax, 9405.0);
     }
 
     #[test]

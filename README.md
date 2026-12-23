@@ -103,13 +103,17 @@ Tools (16): `invest_status`, `invest_health`, `invest_portfolio`, `invest_market
 ### Slovak tax (SK) - `invest_tax` / `tax_harvest`
 
 Built for Slovak tax residents: an estimate of the tax and health contributions on
-securities held under one year, plus a tax-loss harvesting plan for open losing
+securities held at most one year, plus a tax-loss harvesting plan for open losing
 positions. Inputs: realized short-term `realized_gains` and `realized_losses` from
-the broker tax report; defaults follow the press example: 500 EUR exemption,
-19 % income tax, 16 % health contribution, losses offset gains in the same
-bucket only, positions held 365+ days are outside the taxable bucket. The plan
-shows the tax/fee bill before and after selling eligible loss positions, how
-much of each loss is useful (the rest would only be carry-forward), and the
+the broker tax report. A position is taxable until MORE than one calendar year has
+passed; the exact anniversary is still taxable, and the security must also have
+been admitted to a regulated market for more than one year (the tool assumes that
+for older listings). Defaults: 500 EUR exemption; 2026 progressive income tax
+19 / 25 / 30 / 35 % stacked on `other_taxable_income`; 16 % health contribution as
+in the press example (confirm applicability/rate with your health insurer). Losses
+only offset gains of the same type in the same year - an excess loss is
+disregarded (no carry-forward). The plan shows the tax/fee bill before and after
+selling eligible loss positions, how much of each loss is useful, and the
 deadline (31 December). Informational only - not tax advice.
 
 In the WebUI open the **Tax (SK)** tab. The MCP tool is `tax_harvest`

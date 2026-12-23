@@ -1027,7 +1027,7 @@
   }
 
   /* ------------------------------------------------------------- tax (SK) --- */
-  const TAX_PREFS_KEY = 'invest.taxPrefs';
+  const TAX_PREFS_KEY = 'invest.taxPrefs.v2';
   const taxField = (id) => document.getElementById(id);
   function applyTaxPrefs() {
     try {
@@ -1041,7 +1041,7 @@
   }
   function saveTaxPrefs() {
     const prefs = {};
-    for (const id of ['taxGains', 'taxLosses', 'taxExemption', 'taxYear', 'taxRate', 'taxHealthRate']) {
+    for (const id of ['taxGains', 'taxLosses', 'taxExemption', 'taxYear', 'taxOtherIncome', 'taxRate', 'taxHealthRate']) {
       const input = taxField(id);
       if (input) prefs[id] = input.value;
     }
@@ -1055,6 +1055,7 @@
     if (value('taxGains') !== '') params.set('realized_gains', value('taxGains'));
     if (value('taxLosses') !== '') params.set('realized_losses', value('taxLosses'));
     if (value('taxExemption') !== '') params.set('exemption', value('taxExemption'));
+    if (value('taxOtherIncome') !== '') params.set('other_taxable_income', value('taxOtherIncome'));
     if (value('taxRate') !== '') params.set('tax_rate', value('taxRate'));
     if (value('taxHealthRate') !== '') params.set('health_rate', value('taxHealthRate'));
     if (value('taxYear') !== '') params.set('year', value('taxYear'));

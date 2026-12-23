@@ -163,17 +163,17 @@
     <section class="tab-content" id="tab-tax" role="tabpanel" aria-labelledby="tabbtn-tax" tabindex="0">
       <div class="card">
         <h2>Slovenská daňová kalkulačka</h2>
-        <p class="section-lead">Odhad dane a odvodov z predaja cenných papierov držaných kratšie ako jeden rok a plán daňovo-stratovej optimalizácie (tax-loss harvesting). Nie je to daňové poradenstvo.</p>
+        <p class="section-lead">Odhad dane a odvodov z predaja cenných papierov držaných najviac jeden rok (rozhoduje kalendárny dátum, nie počet dní) a plán daňovo-stratovej optimalizácie. Nie je to daňové poradenstvo.</p>
         <form id="taxForm" class="form-grid">
           <div class="field">
             <label for="taxGains">Realizované výnosy z krátkodobých predajov (EUR)</label>
             <input type="number" id="taxGains" step="0.01" min="0" value="0">
-            <p class="help-text">Súčet kladných rozdielov z predajov držaných &lt; 1 rok (z brokera).</p>
+            <p class="help-text">Súčet kladných rozdielov z predajov, pri ktorých od nadobudnutia neuplynul viac ako 1 rok (z brokera).</p>
           </div>
           <div class="field">
             <label for="taxLosses">Realizované straty z krátkodobých predajov (EUR)</label>
             <input type="number" id="taxLosses" step="0.01" min="0" value="0">
-            <p class="help-text">Už uplatnené straty v tej istej kategórii.</p>
+            <p class="help-text">Straty v tej istej kategórii; nadbytok nad výnosmi sa neuznáva a neprenáša sa.</p>
           </div>
           <div class="field-row">
             <div class="field">
@@ -185,14 +185,21 @@
               <input type="number" id="taxYear" step="1" min="2020" max="2100" placeholder="aktuálny">
             </div>
           </div>
+          <div class="field">
+            <label for="taxOtherIncome">Iný zdaniteľný základ (EUR)</label>
+            <input type="number" id="taxOtherIncome" step="0.01" min="0" value="0">
+            <p class="help-text">Zvyšok ročného základu dane (napr. mzda) pred touto kapitálovou daňou. Použije sa na výpočet progresívnych pásiem 2026: 19 / 25 / 30 / 35 %.</p>
+          </div>
           <div class="field-row">
             <div class="field">
-              <label for="taxRate">Daň z príjmu (%)</label>
-              <input type="number" id="taxRate" step="0.5" min="0" max="100" value="19">
+              <label for="taxRate">Daň z príjmu (%) – voliteľné</label>
+              <input type="number" id="taxRate" step="0.5" min="0" max="100" placeholder="auto 19/25/30/35">
+              <p class="help-text">Nechajte prázdne pre progresívne pásma 2026. Zadajte číslo len pre jednoduchý odhad s rovnou sadzbou.</p>
             </div>
             <div class="field">
               <label for="taxHealthRate">Zdravotné odvody (%)</label>
               <input type="number" id="taxHealthRate" step="0.5" min="0" max="100" value="16">
+              <p class="help-text">16 % podľa príkladu; overte uplatnenie a sadzbu u zdravotnej poisťovne.</p>
             </div>
           </div>
           <div class="btn-group">

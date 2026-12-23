@@ -4,7 +4,7 @@
   "name": "Invest Connector",
   "description": "Portfolio analysis for your holdings: signals, risk, pie allocation, alerts, news, broker sync. Runs a local Rust engine (bundled MCP server) - no cloud model needed.",
   "whenToUse": "Use when the user wants to analyze their portfolio, generate trading signals, assess risk, build a pie allocation, check boundary alerts, read recent news, sync a broker or read earlier reports.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "icon": "assets/icon.png",
   "minCindyVersion": "0.1.143",
   "entry": "main.js",
@@ -294,7 +294,7 @@
     },
     {
       "name": "invest_tax",
-      "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: short-term securities gains/losses, 500 EUR exemption, 19% tax + 16% health contribution, and which open loss positions held under one year are worth selling by 31 December. Informational only, not tax advice.",
+      "description": "Slovak (SK) tax estimator and tax-loss harvesting plan: short-term securities gains/losses, 500 EUR exemption, 2026 progressive income tax 19/25/30/35% stacked on other taxable income plus 16% health contribution, and which open loss positions (held one year or less, strict calendar test) are worth selling by 31 December. Excess losses are disregarded (no carry-forward). Informational only, not tax advice.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -314,7 +314,12 @@
           },
           "tax_rate": {
             "type": "number",
-            "default": 19
+            "description": "Optional flat income tax rate %; omit to use 2026 progressive bands 19/25/30/35"
+          },
+          "other_taxable_income": {
+            "type": "number",
+            "description": "Rest of annual tax base before this securities gain (for progressive stacking)",
+            "default": 0
           },
           "health_rate": {
             "type": "number",
@@ -396,5 +401,5 @@
       }
     ]
   },
-  "releaseNotes": "Compared to 0.1.2: new invest_tax tool - Slovak (SK) tax estimator and tax-loss harvesting plan (short-term gains/losses, 500 EUR exemption, 19% tax + 16% health contribution, useful loss positions before 31 December; informational only). Also refreshed README and bundled engine binary."
+  "releaseNotes": "Compared to 0.1.3: invest_tax corrected to Act 595/2003 - 2026 progressive income tax 19/25/30/35% stacked on other taxable income, strict more-than-one-calendar-year holding test, excess losses disregarded (no carry-forward), regulated-market admission caveat. Health contribution stays 16% per press example (confirm with insurer). WebUI Tax tab updated; informational only, not tax advice."
 }
