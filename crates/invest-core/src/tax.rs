@@ -1,7 +1,7 @@
 //! Slovak capital-gains tax estimator and tax-loss harvesting planner.
 //!
 //! Rules implemented (for information, not tax advice):
-//! - Only gains/losses on securities held less than one year are taxable
+//! - Only gains/losses on securities held one year or less are taxable
 //!   (the one-year holding test, § 8(1)(e) Income Tax Act).
 //! - Short-term losses offset short-term gains of the same type; an excess
 //!   loss is disregarded (Act 595/2003 § 8(2)) - no carry-forward or offset
@@ -15,7 +15,7 @@
 //!   a regulated market for more than one year. We only know the acquisition
 //!   date, so the admission test is assumed to pass for older listings.
 //! - Harvesting candidate losses are unrealized losses on positions held
-//!   less than one year; only losses needed to reduce a positive taxable
+//!   one year or less; only losses needed to reduce a positive taxable
 //!   base are flagged as useful.
 
 use std::collections::HashMap;
@@ -287,7 +287,7 @@ pub fn plan_harvest(
 
     let mut notes = vec![
         "Informational estimate for Slovak tax residents, not tax advice - confirm with a tax advisor.".into(),
-        "Only securities held less than one year are in the taxable bucket; longer-held positions are not represented.".into(),
+        "Only securities held one year or less (sale on or before the 1-year anniversary) are in the taxable bucket; longer-held positions are not represented.".into(),
         "Realized gains and losses must come from your broker's tax report; open positions do not count until sold.".into(),
         "Amounts are in the account currency; the SK tax return requires EUR values converted per the tax rules.".into(),
     ];
