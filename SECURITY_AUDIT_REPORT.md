@@ -228,3 +228,26 @@ they were edited, and the flag resets after a successful save.
 Desloppify (v7) after the 20-batch holistic review: **strict 70.7/100**
 (overall 73.6, objective 76.1, verified 76.1). Remaining work is tracked in the
 desloppify plan; nothing security-critical is open.
+
+## Re-verification 2026-12-23 (overnight maintenance run)
+
+Scope: `D:\AI\Plugins\PortfolioAI\harness-plugin` (branch `master`, HEAD `d80c6ed` at start,
+clean tree). Static scanners only - no active exploitation.
+
+| Tool | Command | Result |
+|---|---|---|
+| Gitleaks | `gitleaks detect --source .` | 1 historical finding: false positive in commit `7203b6c` - `TAX_PREFS_KEY` is a localStorage key name, not a secret. Source trees scan clean (`gitleaks dir crates cindy-plugin skills`). Constant renamed to `TAX_PREFS_STORE`. |
+| Semgrep | `semgrep --config auto` | 2 warnings: `prototype-pollution-loop` in `settings-ui.js` and `invest-webui/assets/app.js`. Both path walkers now reject `__proto__` / `prototype` / `constructor` segments; the rule still matches the loop syntactically, so the findings stay visible as accepted, mitigated warnings. |
+| Trivy | `trivy fs --scanners vuln,secret,misconfig` | 0 vulnerabilities in `Cargo.lock`, no secrets, no misconfigurations. |
+| npm audit | `npm audit --omit=dev` | 0 vulnerabilities. |
+| cargo audit | `cargo audit` | 2 unmaintained warnings only: `chrono 0.4.46` (RUSTSEC-2026-0543), `unsafe-libyaml 0.2.11` (RUSTSEC-2024-0449); no fixed version available. |
+
+Fixed in this run (commit `80367b4`): prototype-pollution guards on config paths,
+buffered engine stdout parsing with MCP handshake and timer cleanup in `worker.cjs`,
+schedule envelope handling, boolean DOM props, legacy tax-preference migration,
+and removal of the unused `settings.js` keyring/config stack.
+
+Quality: cargo fmt clean, rust clippy (`--all-targets -D warnings`) clean via the
+rustup toolchain, 44 Rust tests, 9 JS tests, 124 Playwright tests (8 skipped:
+visual regression is Chromium-only). Desloppify strict score after re-import:
+**70.9/100**.
