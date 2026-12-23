@@ -125,9 +125,20 @@ pub fn load_api_key() -> Option<String> {
         .join("internal_keys.json");
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    API_KEY_NAMES
-        .iter()
-        .find_map(|name| value.get(*name).and_then(|v| v.as_str()).map(String::from))
+    pick_api_key(&value)
+}
+
+/// First non-blank key among [`API_KEY_NAMES`]. A blank string is not a key:
+/// treating it as configured would accept requests without Authorization.
+fn pick_api_key(value: &serde_json::Value) -> Option<String> {
+    API_KEY_NAMES.iter().find_map(|name| {
+        value
+            .get(*name)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(String::from)
+    })
 }
 
 /// Compare two byte strings without short-circuiting on the first mismatch.
@@ -214,6 +225,22 @@ mod tests {
         assert!(!is_loopback_bind("0.0.0.0:8765"));
         assert!(!is_loopback_bind("192.168.1.5:8765"));
         assert!(!is_loopback_bind("example.com:8765"));
+    }
+
+    #[test]
+    fn blank_keys_do_not_count_as_configured_auth() {
+        let key = |json: serde_json::Value| pick_api_key(&json);
+        assert_eq!(key(serde_json::json!({"webui_api_key": "  "})), None);
+        assert_eq!(key(serde_json::json!({"webui_api_key": ""})), None);
+        assert_eq!(key(serde_json::json!({})), None);
+        assert_eq!(
+            key(serde_json::json!({"webui_api_key": " ", "engine_api_key": "real"})),
+            Some("real".into())
+        );
+        assert_eq!(
+            key(serde_json::json!({"webui_api_key": " spaced "})),
+            Some("spaced".into())
+        );
     }
 
     #[test]

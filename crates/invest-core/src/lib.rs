@@ -3627,6 +3627,17 @@ pub enum AlertKind {
     TrailingStop,
 }
 
+impl std::fmt::Display for AlertKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            AlertKind::TakeProfit => "take profit",
+            AlertKind::StopLoss => "stop loss",
+            AlertKind::TrailingStop => "trailing stop",
+        };
+        f.write_str(text)
+    }
+}
+
 /// Per-position alert rule. Values are in account currency.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AlertRule {

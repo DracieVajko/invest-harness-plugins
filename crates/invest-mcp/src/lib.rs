@@ -9,6 +9,36 @@ use invest_core::{AlertRule, AlertStore, EngineConfig, InvestEngine};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
+/// Format an optional amount without Rust's `Some(...)` wrapper.
+fn fmt_amount(value: Option<Decimal>) -> String {
+    value.map(|v| v.to_string()).unwrap_or_else(|| "off".into())
+}
+
+fn fmt_percent(value: Option<Decimal>) -> String {
+    value
+        .map(|v| format!("{v}%"))
+        .unwrap_or_else(|| "off".into())
+}
+
+/// Read a decimal argument given either as a JSON number or as a string.
+/// A present but unparsable value is an error, never a silent default.
+fn decimal_arg(args: &Value, key: &str) -> anyhow::Result<Option<Decimal>> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let parsed = match value {
+        Value::String(text) => text.trim().parse::<Decimal>().ok(),
+        Value::Number(number) => number.to_string().parse::<Decimal>().ok(),
+        _ => None,
+    };
+    parsed
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("{key} must be a decimal number, got {value}"))
+}
+
 pub struct McpServer {
     engine: Arc<InvestEngine>,
     initialized: bool,
@@ -245,11 +275,11 @@ impl McpServer {
                     .iter()
                     .map(|e| {
                         format!(
-                            "{} ({}) - {} | Est: {:?}",
+                            "{} ({}) - {} | Est: {}",
                             e.symbol,
                             e.name,
                             e.date.format("%Y-%m-%d"),
-                            e.estimate
+                            fmt_amount(e.estimate)
                         )
                     })
                     .collect::<Vec<_>>()
@@ -407,26 +437,19 @@ impl McpServer {
                     .get("symbol")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("symbol required"))?;
-                let parse_dec = |k: &str, default: Option<Decimal>| -> Option<Decimal> {
-                    args.get(k)
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<Decimal>().ok())
-                        .or(default)
-                };
-                let tp = parse_dec("take_profit", Some(Decimal::from(500)));
-                let sl = parse_dec("stop_loss", Some(Decimal::from(-100)));
-                let trailing = parse_dec("trailing_stop", None);
+                let tp = decimal_arg(&args, "take_profit")?.unwrap_or(Decimal::from(500));
+                let sl = decimal_arg(&args, "stop_loss")?.unwrap_or(Decimal::from(-100));
+                let trailing = decimal_arg(&args, "trailing_stop")?;
                 let store = AlertStore::new(self.engine.config().general.data_dir.clone());
-                let mut rule = AlertRule::with_defaults(
-                    symbol,
-                    tp.unwrap_or_default(),
-                    sl.unwrap_or_default(),
-                );
+                let mut rule = AlertRule::with_defaults(symbol, tp, sl);
                 rule.trailing_stop_pct = trailing;
                 store.set(rule).await;
                 Ok(format!(
-                    "Alert set for {}: TP {:?}, SL {:?}, trailing {:?}%",
-                    symbol, tp, sl, trailing
+                    "Alert set for {}: TP {}, SL {}, trailing {}",
+                    symbol,
+                    fmt_amount(Some(tp)),
+                    fmt_amount(Some(sl)),
+                    fmt_percent(trailing)
                 ))
             }
             "check_alerts" => {
@@ -438,7 +461,7 @@ impl McpServer {
                 }
                 Ok(hits
                     .iter()
-                    .map(|h| format!("[{:?}] {}", h.kind, h.message))
+                    .map(|h| format!("[{}] {}", h.kind, h.message))
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
@@ -453,11 +476,11 @@ impl McpServer {
                     .iter()
                     .map(|r| {
                         format!(
-                            "{} | TP {:?} | SL {:?} | trailing {:?}% | {}",
+                            "{} | TP {} | SL {} | trailing {} | {}",
                             r.symbol,
-                            r.take_profit,
-                            r.stop_loss,
-                            r.trailing_stop_pct,
+                            fmt_amount(r.take_profit),
+                            fmt_amount(r.stop_loss),
+                            fmt_percent(r.trailing_stop_pct),
                             if r.enabled { "enabled" } else { "disabled" }
                         )
                     })
@@ -598,9 +621,9 @@ fn tool_definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "symbol": { "type": "string" },
-                    "take_profit": { "type": "string" },
-                    "stop_loss": { "type": "string" },
-                    "trailing_stop": { "type": "string" }
+                    "take_profit": { "type": "number", "description": "Take profit level in account currency" },
+                    "stop_loss": { "type": "number", "description": "Stop loss level in account currency (negative)" },
+                    "trailing_stop": { "type": "number", "description": "Trailing stop percentage" }
                 },
                 "required": ["symbol"]
             }
@@ -789,4 +812,75 @@ fn format_report_html(report: &invest_core::Report) -> String {
 
     h.push_str("</body></html>\n");
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn tool_names_are_unique_and_documented() {
+        let defs = tool_definitions();
+        let names: Vec<&str> = defs
+            .iter()
+            .filter_map(|d| d.get("name").and_then(|n| n.as_str()))
+            .collect();
+        let unique: HashSet<&str> = names.iter().copied().collect();
+        assert_eq!(names.len(), unique.len(), "duplicate tool name: {names:?}");
+        for def in &defs {
+            assert!(
+                def.get("description").is_some(),
+                "missing description for {def}"
+            );
+            assert_eq!(
+                def.get("inputSchema")
+                    .and_then(|s| s.get("type"))
+                    .and_then(|t| t.as_str()),
+                Some("object"),
+                "tool {def} must declare an object input schema"
+            );
+        }
+    }
+
+    #[test]
+    fn declared_alert_parameters_match_the_dispatch() {
+        let defs = tool_definitions();
+        let alerts = defs
+            .iter()
+            .find(|d| d.get("name").and_then(|n| n.as_str()) == Some("set_alert"))
+            .expect("set_alert declared");
+        let props = alerts["inputSchema"]["properties"].as_object().unwrap();
+        for key in ["take_profit", "stop_loss", "trailing_stop"] {
+            assert_eq!(props[key]["type"], "number", "{key} must be numeric");
+        }
+    }
+
+    #[test]
+    fn decimal_arguments_accept_numbers_and_strings() {
+        let args = serde_json::json!({"a": 500, "b": "-100.5", "c": null, "d": " 7 "});
+        assert_eq!(decimal_arg(&args, "a").unwrap(), Some(Decimal::from(500)));
+        assert_eq!(
+            decimal_arg(&args, "b").unwrap(),
+            Some("-100.5".parse::<Decimal>().unwrap())
+        );
+        assert_eq!(decimal_arg(&args, "c").unwrap(), None);
+        assert_eq!(decimal_arg(&args, "d").unwrap(), Some(Decimal::from(7)));
+        assert_eq!(decimal_arg(&args, "missing").unwrap(), None);
+    }
+
+    #[test]
+    fn invalid_decimal_arguments_are_errors_not_defaults() {
+        let args = serde_json::json!({"pct": "+10%", "obj": {"x": 1}});
+        assert!(decimal_arg(&args, "pct").is_err());
+        assert!(decimal_arg(&args, "obj").is_err());
+    }
+
+    #[test]
+    fn amounts_format_without_debug_wrappers() {
+        assert_eq!(fmt_amount(None), "off");
+        assert_eq!(fmt_amount(Some(Decimal::from(500))), "500");
+        assert_eq!(fmt_percent(None), "off");
+        assert_eq!(fmt_percent(Some(Decimal::from(5))), "5%");
+    }
 }

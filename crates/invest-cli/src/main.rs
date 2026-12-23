@@ -485,9 +485,20 @@ async fn main() -> Result<()> {
                         println!("No alert rules. Use: invest alerts set AAPL --tp 500 --sl -100");
                     }
                     for r in rules {
+                        let amount = |v: Option<rust_decimal::Decimal>| {
+                            v.map(|d| d.to_string()).unwrap_or_else(|| "off".into())
+                        };
+                        let trailing = r
+                            .trailing_stop_pct
+                            .map(|t| format!("{t}%"))
+                            .unwrap_or_else(|| "off".into());
                         println!(
-                            "{} | TP: {:?} | SL: {:?} | Trailing: {:?}% | enabled: {}",
-                            r.symbol, r.take_profit, r.stop_loss, r.trailing_stop_pct, r.enabled
+                            "{} | TP: {} | SL: {} | Trailing: {} | enabled: {}",
+                            r.symbol,
+                            amount(r.take_profit),
+                            amount(r.stop_loss),
+                            trailing,
+                            r.enabled
                         );
                     }
                 }
@@ -520,7 +531,7 @@ async fn main() -> Result<()> {
                         println!("No alerts triggered.");
                     }
                     for h in hits {
-                        println!("[{:?}] {}", h.kind, h.message);
+                        println!("[{}] {}", h.kind, h.message);
                     }
                 }
             }
@@ -591,7 +602,7 @@ async fn main() -> Result<()> {
                         if check_alerts {
                             let portfolio = engine.portfolio.refresh().await?;
                             for hit in store.check(&portfolio.positions).await {
-                                println!("  [ALERT][{:?}] {}", hit.kind, hit.message);
+                                println!("  [ALERT][{}] {}", hit.kind, hit.message);
                             }
                         }
                     }

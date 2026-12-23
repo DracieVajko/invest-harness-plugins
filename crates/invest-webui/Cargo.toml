@@ -16,5 +16,5 @@ anyhow = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 dirs = { workspace = true }
-rust_decimal = { version = "1.36", features = ["serde"] }
+rust_decimal = { workspace = true }
 reqwest = { workspace = true }

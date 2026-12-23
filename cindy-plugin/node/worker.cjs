@@ -238,7 +238,7 @@ class InvestWorker {
   }
 
   async writeConfig(newConfig) {
-    const cfg = path.join(this.configDir, 'config.yaml');
+    const cfg = this.getConfigPath();
     try {
       fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
       const text = dumpYaml(newConfig);

@@ -48,8 +48,17 @@ fn load_api_key() -> Option<String> {
         .join("internal_keys.json");
     let text = std::fs::read_to_string(path).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    v.get("mcp_api_key")
+    pick_mcp_key(&v)
+}
+
+/// The `mcp_api_key` value, ignoring a blank one: an empty string must not be
+/// treated as configured auth.
+fn pick_mcp_key(value: &Value) -> Option<String> {
+    value
+        .get("mcp_api_key")
         .and_then(|k| k.as_str())
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
         .map(String::from)
 }
 
@@ -174,7 +183,21 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{constant_time_eq, is_loopback_bind};
+    use super::{constant_time_eq, is_loopback_bind, pick_mcp_key};
+
+    #[test]
+    fn blank_mcp_key_does_not_count_as_configured_auth() {
+        assert_eq!(pick_mcp_key(&serde_json::json!({"mcp_api_key": ""})), None);
+        assert_eq!(
+            pick_mcp_key(&serde_json::json!({"mcp_api_key": "   "})),
+            None
+        );
+        assert_eq!(pick_mcp_key(&serde_json::json!({})), None);
+        assert_eq!(
+            pick_mcp_key(&serde_json::json!({"mcp_api_key": " key "})),
+            Some("key".into())
+        );
+    }
 
     #[test]
     fn token_comparison_checks_full_value() {

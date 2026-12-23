@@ -179,7 +179,14 @@ if (channel) {
       if (msg.action === 'config_read') {
         const raw = await requestWorker('config_read', {}, BUDGET.fast);
         const result = parseWorkerJson(raw);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, config: (result && result.config) || {} });
+        const ok = !!(result && result.ok !== false);
+        reply({
+          type: 'settings-response',
+          reqId: reqId,
+          ok: ok,
+          config: ok ? (result && result.config) || {} : undefined,
+          error: ok ? undefined : { code: 'READ_FAILED', message: (result && result.error) || 'Read failed' },
+        });
         return;
       }
       if (msg.action === 'config_write') {

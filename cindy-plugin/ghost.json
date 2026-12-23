@@ -69,10 +69,6 @@
             "type": "boolean",
             "description": "Include full position details",
             "default": false
-          },
-          "account": {
-            "type": "string",
-            "description": "Specific account ID (for multi-account setups)"
           }
         }
       }
@@ -208,19 +204,16 @@
             "type": "string"
           },
           "take_profit": {
-            "type": "string",
-            "description": "Take profit price or percentage (e.g. '+500' or '+10%')"
+            "type": "number",
+            "description": "Take profit level in account currency (e.g. 500)"
           },
           "stop_loss": {
-            "type": "string",
-            "description": "Stop loss price or percentage (e.g. '-100' or '-5%')"
+            "type": "number",
+            "description": "Stop loss level in account currency, negative (e.g. -100)"
           },
           "trailing_stop": {
-            "type": "string",
-            "description": "Trailing stop percentage"
-          },
-          "account": {
-            "type": "string"
+            "type": "number",
+            "description": "Trailing stop percentage (e.g. 5)"
           }
         },
         "required": [

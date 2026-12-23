@@ -19,14 +19,13 @@ path = "src/http_main.rs"
 
 [dependencies]
 invest-core = { path = "../invest-core" }
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "io-std", "time", "sync"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 anyhow = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 chrono = { workspace = true }
-rust_decimal = { version = "1.36", features = ["serde"] }
+rust_decimal = { workspace = true }
 axum = "0.8"
 dirs = { workspace = true }

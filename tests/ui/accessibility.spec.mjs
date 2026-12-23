@@ -271,7 +271,9 @@ test.describe('settings accessibility', () => {
       );
       expect(normal).not.toBe('0s');
 
+      // WebKit only applies the media query at load time, so reload after emulating.
       await page.emulateMedia({ reducedMotion: 'reduce' });
+      await ui.goto();
       const durations = await page.evaluate(() => {
         const selectors = [
           '.toast',
