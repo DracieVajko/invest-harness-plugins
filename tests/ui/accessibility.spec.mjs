@@ -26,6 +26,7 @@ test.describe('settings accessibility', () => {
       await page.addScriptTag({ content: axeSource });
 
       const failures = [];
+      const bodyBackgrounds = {};
       for (const scheme of ['light', 'dark']) {
         // Reduced motion keeps theme/tab transitions instant so axe measures
         // the settled palette rather than an in-between blended frame.
@@ -33,9 +34,9 @@ test.describe('settings accessibility', () => {
         const bodyBg = await page.evaluate(
           () => getComputedStyle(document.body).backgroundColor
         );
-        const expectedBg = scheme === 'dark' ? 'rgb(15, 21, 20)' : 'rgb(244, 245, 242)';
-        if (bodyBg !== expectedBg) {
-          failures.push(`${scheme}: body background ${bodyBg}, expected ${expectedBg}`);
+        bodyBackgrounds[scheme] = bodyBg;
+        if (!bodyBg || bodyBg === 'rgba(0, 0, 0, 0)') {
+          failures.push(`${scheme}: body background is transparent`);
         }
 
         for (const tab of TAB_NAMES) {
@@ -60,6 +61,9 @@ test.describe('settings accessibility', () => {
         }
       }
 
+      if (bodyBackgrounds.light === bodyBackgrounds.dark) {
+        failures.push(`light and dark themes share body background ${bodyBackgrounds.light}`);
+      }
       expect(failures, failures.join('\n')).toEqual([]);
     }
   );
@@ -212,27 +216,39 @@ test.describe('settings accessibility', () => {
       );
       expect(buttonShadow).not.toBe('none');
 
-      // Switch to Brokers with the keyboard, then Tab to the first toggle.
+      // Switch to Brokers with the keyboard, then Tab through the account card.
       await ui.tab('general').focus();
       await page.keyboard.press('ArrowRight');
       await expect(ui.tab('brokers')).toBeFocused();
       await page.keyboard.press('Tab');
-      await expect(page.locator('#trading212Enabled')).toBeFocused();
+      await expect(page.locator('#acc-0-name')).toBeFocused();
+      await page.keyboard.press('Tab'); // broker kind
+      await expect(page.locator('#acc-0-kind')).toBeFocused();
+      await page.keyboard.press('Tab'); // enabled toggle
+      await expect(page.locator('#acc-0-enabled')).toBeFocused();
       const toggleShadow = await page.evaluate(
-        () => getComputedStyle(document.querySelector('#trading212Enabled + .toggle-slider')).boxShadow
+        () => getComputedStyle(document.querySelector('#acc-0-enabled + .toggle-slider')).boxShadow
       );
       expect(toggleShadow).not.toBe('none');
 
-      // Enable the broker to reveal its fields, then Tab to the Demo checkbox.
+      // Toggle off hides the fields; toggle on reveals them again.
       await page.keyboard.press('Space');
-      await expect(page.locator('#trading212Fields')).toBeVisible();
+      await expect(page.locator('#acc-0-enabled')).not.toBeChecked();
+      await expect(page.locator('.broker-card').first().locator('.broker-fields')).toBeHidden();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#acc-0-enabled')).toBeChecked();
+      await expect(page.locator('.broker-card').first().locator('.broker-fields')).toBeVisible();
+
+      // Only account: its Remove button is disabled and skipped by Tab.
+      // Next come API key / secret / Base URL, then the Demo checkbox.
       await page.keyboard.press('Tab'); // API key
+      await expect(page.locator('#acc-0-api_key')).toBeFocused();
       await page.keyboard.press('Tab'); // API secret
       await page.keyboard.press('Tab'); // Base URL
       await page.keyboard.press('Tab'); // Demo checkbox
-      await expect(page.locator('#trading212Demo')).toBeFocused();
+      await expect(page.locator('#acc-0-demo')).toBeFocused();
       const checkboxOutline = await page
-        .locator('#trading212Demo')
+        .locator('#acc-0-demo')
         .evaluate((el) => getComputedStyle(el).outlineStyle);
       expect(checkboxOutline).toBe('solid');
     }

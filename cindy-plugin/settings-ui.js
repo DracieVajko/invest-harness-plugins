@@ -467,8 +467,8 @@
   /* ---------------------------------------------------------- brokers --- */
 
   // Named broker accounts kept in memory while the page is open; saved to
-  // config.yaml on Save. One account per card, multiple accounts per broker
-  // kind (e.g. "Trading212 Demo" and "Trading212 Live").
+  // config.yaml on Save. Multiple accounts per broker kind are supported
+  // (e.g. "Trading212 Demo" and "Trading212 Live").
   let brokerAccounts = [];
   let selectedDefault = '';
 
@@ -477,26 +477,49 @@
     alpaca: 'Alpaca',
     ibkr: 'Interactive Brokers',
   };
+  const T212_LIVE = 'https://live.trading212.com/api/v0';
+  const T212_DEMO = 'https://demo.trading212.com/api/v0';
 
   function defaultBaseUrl(kind) {
-    if (kind === 'trading212') return 'https://live.trading212.com/api/v0';
+    if (kind === 'trading212') return T212_LIVE;
     if (kind === 'alpaca') return 'https://paper-api.alpaca.markets';
     return '';
   }
 
-  function newAccount(kind) {
-    let name = 'Nový účet ' + (brokerAccounts.length + 1);
+  function maskValue(v) {
+    if (!v) return '';
+    const s = String(v);
+    return '••••' + s.slice(-4);
+  }
+
+  function escapeHtml(text) {
+    return String(text == null ? '' : text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function uniqueAccountName(base) {
+    let n = brokerAccounts.length + 1;
+    let name = base + ' ' + n;
     while (brokerAccounts.some(function (a) { return a.name === name; })) {
-      name = name.replace(/\d+$/, function (m) { return String(Number(m) + 1); });
+      n += 1;
+      name = base + ' ' + n;
     }
+    return name;
+  }
+
+  function newAccount(kind) {
+    const k = kind || 'trading212';
     return {
-      name: name,
-      kind: kind,
+      name: uniqueAccountName('Account'),
+      kind: k,
       enabled: true,
       api_key: undefined,
       api_secret: undefined,
-      base_url: defaultBaseUrl(kind),
-      demo: kind === 'trading212' || kind === 'alpaca',
+      base_url: defaultBaseUrl(k),
+      demo: k !== 'ibkr',
       host: '127.0.0.1',
       port: 4002,
       client_id: 1,
@@ -505,90 +528,133 @@
     };
   }
 
-  function maskValue(v) {
-    return v ? '••••' + String(v).slice(-4) : '';
+  function normalizeAccount(a) {
+    const kind = KIND_LABELS[a.kind] ? a.kind : 'trading212';
+    return {
+      name: String(a.name || KIND_LABELS[kind]),
+      kind: kind,
+      enabled: a.enabled !== false,
+      api_key: a.api_key || undefined,
+      api_secret: a.api_secret || undefined,
+      base_url: a.base_url || defaultBaseUrl(kind),
+      demo: a.demo !== undefined ? !!a.demo : (a.paper !== undefined ? !!a.paper : kind !== 'ibkr'),
+      host: a.host || '127.0.0.1',
+      port: Number(a.port) || 4002,
+      client_id: Number(a.client_id) || 1,
+      readonly: a.readonly !== false,
+      timeout_seconds: Number(a.timeout_seconds) || 30,
+    };
   }
 
-  function escapeHtml(text) {
-    return String(text || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  // Historic config.yaml shape: broker.{default, trading212, alpaca, ibkr}.
+  function legacyAccounts(broker) {
+    const out = [];
+    const t = broker.trading212;
+    if (t) out.push(normalizeAccount({
+      name: 'Trading212',
+      kind: 'trading212',
+      enabled: !!t.api_key || t.enabled === true,
+      api_key: t.api_key,
+      api_secret: t.api_secret,
+      base_url: t.base_url,
+      demo: !!t.demo,
+      timeout_seconds: t.timeout_seconds || 30,
+    }));
+    const al = broker.alpaca;
+    if (al) out.push(normalizeAccount({
+      name: 'Alpaca',
+      kind: 'alpaca',
+      enabled: !!al.api_key || al.enabled === true,
+      api_key: al.api_key,
+      api_secret: al.api_secret,
+      base_url: al.base_url,
+      demo: al.paper !== undefined ? !!al.paper : !!al.demo,
+    }));
+    const ib = broker.ibkr;
+    if (ib) out.push(normalizeAccount({
+      name: 'IBKR',
+      kind: 'ibkr',
+      enabled: ib.enabled !== false,
+      host: ib.host,
+      port: ib.port,
+      client_id: ib.client_id,
+      readonly: ib.readonly !== false,
+    }));
+    return out;
+  }
+
+  function statusLabel(a) {
+    if (!a.enabled) return 'Disabled';
+    if (a.kind === 'ibkr') return 'Enabled';
+    return a.demo ? (a.kind === 'alpaca' ? 'Paper' : 'Demo') : 'Live';
   }
 
   function accountCardHtml(idx, a) {
     const isIbkr = a.kind === 'ibkr';
-    const showDemo = a.kind === 'trading212' || a.kind === 'alpaca';
     const disabledDelete = brokerAccounts.length <= 1;
     const selected = a.name === selectedDefault;
+    const id = function (field) { return 'acc-' + idx + '-' + field; };
+    const initial = (a.name || '?').trim().charAt(0).toUpperCase() || '?';
+    const demoLabel = a.kind === 'alpaca' ? 'Paper trading' : 'Demo / paper trading mode';
     return (
-      `<div class="broker-card" data-idx="${idx}">
-        <div class="broker-header">
-          <div>
-            <div class="broker-name"><input class="acc-input" data-field="name" value="${escapeHtml(a.name)}"></div>
-            <div class="broker-kind">${escapeHtml(KIND_LABELS[a.kind])}</div>
-          </div>
-          <label class="toggle"><input type="checkbox" class="acc-input" data-field="enabled" ${a.enabled ? 'checked' : ''}><span class="toggle-slider"></span></label>
-          <button class="btn btn-danger" type="button" data-action="delete-account" data-idx="${idx}" ${disabledDelete ? 'disabled' : ''}>Odstrániť</button>
-        </div>
-        <div class="broker-fields">
-          <div class="field">
-            <label>Typ brokera</label>
-            <select class="acc-input" data-field="kind">
-              <option value="trading212" ${a.kind === 'trading212' ? 'selected' : ''}>Trading212</option>
-              <option value="alpaca" ${a.kind === 'alpaca' ? 'selected' : ''}>Alpaca</option>
-              <option value="ibkr" ${a.kind === 'ibkr' ? 'selected' : ''}>Interactive Brokers</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>API kľúč</label>
-            <input type="password" class="acc-input" data-field="api_key" placeholder="${maskValue(a.api_key) || 'Není nastavené'}">
-            <p class="help-text">Zadajte nový kľúč len ak ho chcete meniť; prázdne ponechá uloženú hodnotu.</p>
-          </div>
-          <div class="field">
-            <label>API tajný kľúč</label>
-            <input type="password" class="acc-input" data-field="api_secret" placeholder="${maskValue(a.api_secret) || 'Není nastavené'}">
-          </div>
-          <div class="field">
-            <label>Base URL</label>
-            <input class="acc-input" data-field="base_url" value="${escapeHtml(a.base_url)}">
-          </div>
-          ${showDemo
-            ? '<label class="checkbox-group"><input type="checkbox" class="acc-input" data-field="demo" ' + (a.demo ? 'checked' : '') + '> Demo / paper trading mode</label>'
-            : ''}
-          ${isIbkr
-            ? '<div class="field-row"><div class="field"><label>Host</label><input class="acc-input" data-field="host" value="' + escapeHtml(a.host) + '"></div><div class="field"><label>Port</label><input class="acc-input" data-field="port" type="number" value="' + a.port + '"></div></div><div class="field"><label>Client ID</label><input class="acc-input" data-field="client_id" type="number" value="' + a.client_id + '"></div><label class="checkbox-group"><input type="checkbox" class="acc-input" data-field="readonly" ' + (a.readonly ? 'checked' : '') + '> Read-only mode</label>'
-            : ''}
-          <div class="field" style="margin-top:8px">
-            <label class="checkbox-group"><input type="radio" name="acc-default" value="${escapeHtml(a.name)}" ${selected ? 'checked' : ''}> Predvolený účet</label>
-          </div>
-        </div>
-      </div>`
+      '<article class="broker-card' + (selected ? ' is-default' : '') + '" data-idx="' + idx + '">' +
+        '<div class="broker-top">' +
+          '<span class="broker-avatar" aria-hidden="true">' + escapeHtml(initial) + '</span>' +
+          '<div class="broker-main">' +
+            '<label class="sr-only" for="' + id('name') + '">Account name</label>' +
+            '<input id="' + id('name') + '" class="acc-input broker-name-input" data-field="name" type="text" value="' + escapeHtml(a.name) + '" autocomplete="off" spellcheck="false">' +
+            '<div class="broker-meta">' +
+              '<label class="sr-only" for="' + id('kind') + '">Broker type</label>' +
+              '<select id="' + id('kind') + '" class="acc-input kind-select" data-field="kind">' +
+                '<option value="trading212"' + (a.kind === 'trading212' ? ' selected' : '') + '>Trading212</option>' +
+                '<option value="alpaca"' + (a.kind === 'alpaca' ? ' selected' : '') + '>Alpaca</option>' +
+                '<option value="ibkr"' + (a.kind === 'ibkr' ? ' selected' : '') + '>Interactive Brokers</option>' +
+              '</select>' +
+              '<span class="badge" data-badge>' + statusLabel(a) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="broker-actions">' +
+            '<label class="toggle" title="Enable account">' +
+              '<input id="' + id('enabled') + '" type="checkbox" class="acc-input" data-field="enabled" aria-label="Enable account ' + escapeHtml(a.name) + '"' + (a.enabled ? ' checked' : '') + '>' +
+              '<span class="toggle-slider"></span>' +
+            '</label>' +
+            '<button class="btn btn-danger btn-sm" type="button" data-action="delete-account" data-idx="' + idx + '"' + (disabledDelete ? ' disabled' : '') + '>Remove</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="broker-fields"' + (a.enabled ? '' : ' hidden') + '>' +
+          '<div class="field">' +
+            '<label for="' + id('api_key') + '">API key</label>' +
+            '<input id="' + id('api_key') + '" class="acc-input" data-field="api_key" type="password" placeholder="' + (a.api_key ? escapeHtml(maskValue(a.api_key)) : 'Not set') + '" autocomplete="off">' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="' + id('api_secret') + '">API secret</label>' +
+            '<input id="' + id('api_secret') + '" class="acc-input" data-field="api_secret" type="password" placeholder="' + (a.api_secret ? escapeHtml(maskValue(a.api_secret)) : 'Not set') + '" autocomplete="off">' +
+          '</div>' +
+          '<div class="field field-wide">' +
+            '<label for="' + id('base_url') + '">Base URL</label>' +
+            '<input id="' + id('base_url') + '" class="acc-input" data-field="base_url" type="text" value="' + escapeHtml(a.base_url) + '" autocomplete="off">' +
+          '</div>' +
+          (isIbkr
+            ? '<div class="field"><label for="' + id('host') + '">Host</label><input id="' + id('host') + '" class="acc-input" data-field="host" type="text" value="' + escapeHtml(a.host) + '" autocomplete="off"></div>' +
+              '<div class="field"><label for="' + id('port') + '">Port</label><input id="' + id('port') + '" class="acc-input" data-field="port" type="number" value="' + a.port + '"></div>' +
+              '<div class="field"><label for="' + id('client_id') + '">Client ID</label><input id="' + id('client_id') + '" class="acc-input" data-field="client_id" type="number" value="' + a.client_id + '"></div>' +
+              '<label class="checkbox-group"><input id="' + id('readonly') + '" type="checkbox" class="acc-input" data-field="readonly"' + (a.readonly ? ' checked' : '') + '> Read-only mode</label>'
+            : '<label class="checkbox-group"><input id="' + id('demo') + '" type="checkbox" class="acc-input" data-field="demo"' + (a.demo ? ' checked' : '') + '> ' + demoLabel + '</label>') +
+        '</div>' +
+        '<div class="broker-foot">' +
+          '<label class="radio-pill"><input type="radio" name="acc-default" value="' + escapeHtml(a.name) + '"' + (selected ? ' checked' : '') + '><span>Default account</span></label>' +
+          '<span class="help-text">Used for portfolio sync and orders unless another account is named.</span>' +
+        '</div>' +
+      '</article>'
     );
   }
 
-  function renderBrokers(config) {
-    brokerAccounts = (config && config.broker && Array.isArray(config.broker.accounts)
-      ? config.broker.accounts.map(function (a) {
-          return {
-            name: a.name || 'Účet',
-            kind: a.kind || 'trading212',
-            enabled: a.enabled !== false,
-            api_key: a.api_key || undefined,
-            api_secret: a.api_secret || undefined,
-            base_url: a.base_url || defaultBaseUrl(a.kind || 'trading212'),
-            demo: a.demo,
-            host: a.host || '127.0.0.1',
-            port: a.port || 4002,
-            client_id: a.client_id || 1,
-            readonly: a.readonly !== false,
-            timeout_seconds: a.timeout_seconds || 30,
-          };
-        })
-      : [newAccount('trading212')]);
-    selectedDefault = (config && config.broker && config.broker.default) || (brokerAccounts[0] && brokerAccounts[0].name) || '';
-    renderBrokersFromState();
+  function updateBrokerSummary() {
+    const host = el('brokerSummary');
+    if (!host) return;
+    const enabled = brokerAccounts.filter(function (a) { return a.enabled; }).length;
+    host.textContent = brokerAccounts.length + (brokerAccounts.length === 1 ? ' account' : ' accounts') +
+      ' · ' + enabled + ' enabled · default: ' + (selectedDefault || '—');
   }
 
   function renderBrokersFromState() {
@@ -597,17 +663,44 @@
     host.innerHTML = brokerAccounts.map(function (a, idx) {
       return accountCardHtml(idx, a);
     }).join('');
-    // Wire the default-radio group to the in-memory selection.
-    host.querySelectorAll('input[name="acc-default"]').forEach(function (radio) {
-      radio.checked = radio.value === selectedDefault;
-    });
+    updateBrokerSummary();
   }
 
   function updateSelectedDefault(name) {
     selectedDefault = name;
-    el('brokerCards').querySelectorAll('input[name="acc-default"]').forEach(function (radio) {
-      radio.checked = radio.value === name;
+    const host = el('brokerCards');
+    if (!host) return;
+    host.querySelectorAll('.broker-card').forEach(function (card) {
+      const idx = Number(card.dataset.idx);
+      const a = brokerAccounts[idx];
+      card.classList.toggle('is-default', !!a && a.name === name);
+      const radio = card.querySelector('input[name="acc-default"]');
+      if (radio) {
+        radio.checked = !!a && a.name === name;
+        radio.value = a ? a.name : radio.value;
+      }
     });
+    updateBrokerSummary();
+  }
+
+  function renderBrokers(config) {
+    const broker = config && config.broker;
+    let list = null;
+    if (broker && Array.isArray(broker.accounts)) {
+      list = broker.accounts.map(normalizeAccount);
+    } else if (broker && (broker.trading212 || broker.alpaca || broker.ibkr)) {
+      list = legacyAccounts(broker);
+    }
+    brokerAccounts = list && list.length ? list : [newAccount('trading212')];
+    selectedDefault = (broker && broker.default) || '';
+    if (!brokerAccounts.some(function (a) { return a.name === selectedDefault; })) {
+      const legacyMap = { trading212: 'Trading212', alpaca: 'Alpaca', ibkr: 'IBKR' };
+      const mapped = legacyMap[selectedDefault];
+      selectedDefault = (mapped && brokerAccounts.some(function (a) { return a.name === mapped; }))
+        ? mapped
+        : brokerAccounts[0].name;
+    }
+    renderBrokersFromState();
   }
 
   const brokerCards = el('brokerCards');
@@ -621,37 +714,32 @@
       const a = brokerAccounts[idx];
       if (!a) return;
       const field = target.dataset.field;
-      if (field === 'kind') {
-        a.kind = target.value;
-        a.base_url = defaultBaseUrl(a.kind);
-        renderBrokersFromState();
-        return;
-      }
-      if (field === 'enabled') {
-        a.enabled = target.checked;
-        return;
-      }
-      if (field === 'demo' || field === 'readonly') {
-        a[field] = target.checked;
-        return;
-      }
       if (field === 'name') {
-        if (target.value.trim()) {
-          const oldName = a.name;
-          a.name = target.value.trim();
-          if (selectedDefault === oldName) updateSelectedDefault(a.name);
+        const trimmed = target.value.trim();
+        if (!trimmed) return;
+        a.name = trimmed;
+        const avatar = card.querySelector('.broker-avatar');
+        if (avatar) avatar.textContent = trimmed.charAt(0).toUpperCase();
+        const radio = card.querySelector('input[name="acc-default"]');
+        if (radio) {
+          radio.value = trimmed;
+          if (radio.checked) selectedDefault = trimmed;
         }
+        const toggle = card.querySelector('[data-field="enabled"]');
+        if (toggle) toggle.setAttribute('aria-label', 'Enable account ' + trimmed);
+        updateBrokerSummary();
         return;
       }
       if (field === 'api_key' || field === 'api_secret') {
         if (target.value.trim()) a[field] = target.value.trim();
         return;
       }
-      const v = target.value.trim();
       if (field === 'base_url' || field === 'host') {
-        a[field] = v;
-      } else if (field === 'port' || field === 'client_id' || field === 'timeout_seconds') {
-        a[field] = v ? parseInt(v, 10) : (field === 'port' ? 4002 : field === 'client_id' ? 1 : 30);
+        a[field] = target.value.trim();
+        return;
+      }
+      if (field === 'port' || field === 'client_id') {
+        a[field] = target.value ? parseInt(target.value, 10) : (field === 'port' ? 4002 : 1);
       }
     });
 
@@ -667,8 +755,44 @@
       const idx = Number(card.dataset.idx);
       const a = brokerAccounts[idx];
       if (!a) return;
-      if (target.dataset.field === 'enabled') {
+      const field = target.dataset.field;
+      const badge = card.querySelector('[data-badge]');
+      if (field === 'kind') {
+        a.kind = target.value;
+        a.base_url = defaultBaseUrl(a.kind);
+        if (a.kind === 'ibkr') a.demo = false;
+        renderBrokersFromState();
+        return;
+      }
+      if (field === 'enabled') {
         a.enabled = target.checked;
+        const fields = card.querySelector('.broker-fields');
+        if (fields) fields.hidden = !a.enabled;
+        if (badge) badge.textContent = statusLabel(a);
+        updateBrokerSummary();
+        return;
+      }
+      if (field === 'demo') {
+        a.demo = target.checked;
+        if (a.kind === 'trading212') {
+          const urlInput = card.querySelector('[data-field="base_url"]');
+          if (urlInput) {
+            const current = urlInput.value.trim().replace(/\/+$/, '');
+            if (a.demo && current === T212_LIVE) {
+              a.base_url = T212_DEMO;
+              urlInput.value = T212_DEMO;
+            }
+            if (!a.demo && current === T212_DEMO) {
+              a.base_url = T212_LIVE;
+              urlInput.value = T212_LIVE;
+            }
+          }
+        }
+        if (badge) badge.textContent = statusLabel(a);
+        return;
+      }
+      if (field === 'readonly') {
+        a.readonly = target.checked;
       }
     });
 
@@ -677,23 +801,28 @@
       if (!btn) return;
       const idx = Number(btn.dataset.idx);
       if (brokerAccounts.length <= 1) {
-        notify('Najmenej jeden účet musí zostať.', 'error');
+        notify('At least one account must remain.', 'error');
         return;
       }
+      const removed = brokerAccounts[idx];
       brokerAccounts.splice(idx, 1);
-      if (selectedDefault === brokerAccounts[idx] && brokerAccounts[idx]) {
-        // fallthrough handled below
-      }
-      if (!brokerAccounts.some(function (a) { return a.name === selectedDefault; })) {
-        selectedDefault = brokerAccounts[0] && brokerAccounts[0].name;
+      if (removed && removed.name === selectedDefault) {
+        selectedDefault = brokerAccounts[0] ? brokerAccounts[0].name : '';
       }
       renderBrokersFromState();
+      notify('Account removed. Save to keep the change.');
     });
 
     el('btn-add-account').addEventListener('click', function () {
       brokerAccounts.push(newAccount('trading212'));
-      if (!selectedDefault) selectedDefault = brokerAccounts[brokerAccounts.length - 1].name;
       renderBrokersFromState();
+      const host = el('brokerCards');
+      const cards = host ? host.querySelectorAll('.broker-name-input') : [];
+      const last = cards[cards.length - 1];
+      if (last) {
+        last.focus();
+        last.select();
+      }
     });
   }
 
@@ -724,7 +853,7 @@
     // --- Brokers (named accounts) ---
     const accounts = brokerAccounts.map(function (a) {
       return {
-        name: a.name,
+        name: String(a.name || '').trim(),
         kind: a.kind,
         enabled: a.enabled,
         api_key: a.api_key || undefined,
@@ -782,7 +911,23 @@
     return cfg;
   }
 
+  function validateBrokerAccounts() {
+    const seen = new Set();
+    for (const a of brokerAccounts) {
+      const name = String(a.name || '').trim();
+      if (!name) return 'Every broker account needs a name.';
+      if (seen.has(name)) return 'Broker account names must be unique: ' + name;
+      seen.add(name);
+    }
+    return null;
+  }
+
   async function saveAll() {
+    const problem = validateBrokerAccounts();
+    if (problem) {
+      notify(problem, 'error');
+      return;
+    }
     let existing;
     try {
       existing = await connector.config_read();
@@ -867,7 +1012,7 @@
   async function resetToDefaults() {
     await loadSettings();
     updateAlertSummary();
-    notify('Načítané zo súboru config.yaml. Uložte, aby sa zmeny trvalo prejavili.');
+    notify('Reloaded from config.yaml. Save to keep changes.');
   }
 
   /* -------------------------------------------------------------- bindings --- */

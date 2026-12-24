@@ -62,23 +62,45 @@ trading:
   min_order_value: 10.0
 
 broker:
-  default: "trading212"
-  trading212:
-    api_key: ""                    # Set via CLI or settings (stored in keyring)
-    api_secret: ""
-    base_url: "https://live.trading212.com/api/v0"
-    demo: false
-    timeout_seconds: 30
-  alpaca:
-    api_key: ""
-    api_secret: ""
-    base_url: "https://paper-api.alpaca.markets"
-    paper: true
-  ibkr:
-    host: "127.0.0.1"
-    port: 4002
-    client_id: 1
-    readonly: true
+  # Named accounts; add as many as you need (e.g. a demo and a live Trading212 account).
+  default: "Trading212 Demo"
+  accounts:
+    - name: "Trading212 Demo"
+      kind: "trading212"            # trading212 | alpaca | ibkr
+      enabled: true
+      api_key: ""                  # Set in the plugin settings page
+      api_secret: ""
+      base_url: "https://demo.trading212.com/api/v0"
+      demo: true
+      host: "127.0.0.1"
+      port: 4002
+      client_id: 1
+      readonly: true
+      timeout_seconds: 30
+    - name: "Alpaca Paper"
+      kind: "alpaca"
+      enabled: false
+      api_key: ""
+      api_secret: ""
+      base_url: "https://paper-api.alpaca.markets"
+      demo: true
+      host: "127.0.0.1"
+      port: 4002
+      client_id: 1
+      readonly: true
+      timeout_seconds: 30
+    - name: "IBKR"
+      kind: "ibkr"
+      enabled: false
+      api_key: ""
+      api_secret: ""
+      base_url: ""
+      demo: false
+      host: "127.0.0.1"
+      port: 4002
+      client_id: 1
+      readonly: true
+      timeout_seconds: 30
 
 reporting:
   output_dir: "~/.invest-connector/reports"

@@ -23,13 +23,23 @@ test.describe('settings security probes', () => {
         news: { track_symbols: [SCRIPT_PAYLOAD, HTML_PAYLOAD] },
         pie_builder: { preferred_sectors: [HTML_PAYLOAD], excluded_symbols: [SVG_PAYLOAD] },
         broker: {
-          trading212: {
-            enabled: true,
-            api_key: HTML_PAYLOAD,
-            api_secret: SVG_PAYLOAD,
-            base_url: 'https://live.trading212.com/api/v0',
-            demo: false,
-          },
+          default: 'Trading212',
+          accounts: [
+            {
+              name: 'Trading212',
+              kind: 'trading212',
+              enabled: true,
+              api_key: HTML_PAYLOAD,
+              api_secret: SVG_PAYLOAD,
+              base_url: 'https://live.trading212.com/api/v0',
+              demo: false,
+              host: '127.0.0.1',
+              port: 4002,
+              client_id: 1,
+              readonly: true,
+              timeout_seconds: 30,
+            },
+          ],
         },
       });
       await installFakeBridge(page, {
@@ -51,7 +61,11 @@ test.describe('settings security probes', () => {
       await expect(page.locator(SELECTORS.positionAlerts)).toContainText('<svg onload=');
       await expect(ui.field('timezone')).toHaveValue(HTML_PAYLOAD);
       await expect(ui.field('newsSymbols')).toHaveValue(`${SCRIPT_PAYLOAD}, ${HTML_PAYLOAD}`);
-      await expect(ui.field('trading212ApiKey')).toHaveValue(HTML_PAYLOAD);
+      const card = page.locator('.broker-card').first();
+      // Secrets are never written into DOM values: only a masked hint is shown.
+      await expect(card.locator('[data-field="api_key"]')).toHaveValue('');
+      await expect(card.locator('[data-field="api_secret"]')).toHaveValue('');
+      await expect(card.locator('[data-field="api_key"]')).toHaveAttribute('placeholder', /^••••/);
 
       const state = await page.evaluate(() => ({
         xss: window.__xss,
@@ -59,6 +73,7 @@ test.describe('settings security probes', () => {
         scriptCount: document.querySelectorAll('script').length,
         alertSvgs: document.querySelectorAll('#positionAlerts svg, #positionAlerts img').length,
         alertText: document.getElementById('positionAlerts').textContent,
+        brokerInjected: document.querySelectorAll('#tab-brokers img, #tab-brokers script').length,
       }));
 
       expect(state.xss).toBeUndefined();
@@ -66,6 +81,7 @@ test.describe('settings security probes', () => {
       expect(state.scriptCount).toBe(1); // only the external settings-ui.js
       expect(state.alertSvgs).toBe(0);
       expect(state.alertText).toContain('<svg onload=');
+      expect(state.brokerInjected).toBe(0);
       expect(pageErrors).toEqual([]);
     }
   );

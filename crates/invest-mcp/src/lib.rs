@@ -341,7 +341,10 @@ impl McpServer {
                     .join("\n"))
             }
             "sync_broker" => {
-                let account = args.get("account").and_then(|v| v.as_str()).unwrap_or("all");
+                let account = args
+                    .get("account")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("all");
                 let names = if account == "all" {
                     self.engine.broker_manager.names()
                 } else {

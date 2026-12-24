@@ -45,7 +45,7 @@ Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin
 
 ## Settings page
 
-Configure brokers (Trading212, Alpaca, IBKR endpoints), alert defaults, news window, pie defaults and advanced engine options (market data, signals, risk limits, trading guards, run schedule). Each tab has its own save button and writes `config.yaml`. API secrets are masked and kept when the field is left empty. The page adapts to light and dark themes and is keyboard accessible.
+Configure broker accounts — add any number of named accounts (Trading212, Alpaca, IBKR), enable or disable each, mark a default account, and remove unused ones. Also set alert defaults, news window, pie defaults and advanced engine options (market data, signals, risk limits, trading guards, run schedule). Each tab has its own save button and writes `config.yaml`. API secrets are never shown in the page: only a masked hint is displayed, and leaving the field empty keeps the stored key. The page has a sidebar layout on desktop that collapses to a tab bar on mobile, adapts to light and dark themes, and is keyboard accessible.
 
 ## Notes
 

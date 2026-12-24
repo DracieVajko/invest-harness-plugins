@@ -94,7 +94,8 @@ test.describe('settings page behaviour', () => {
       expect(writes[0].alerts.default_stop_loss).toBe(-100);
       expect(writes[0].alerts.check_interval_minutes).toBe(15);
       expect(writes[0].general.log_level).toBe('INFO');
-      expect(writes[0].broker.trading212.demo).toBe(false);
+      expect(writes[0].broker.accounts[0].name).toBe('Trading212');
+      expect(writes[0].broker.accounts[0].demo).toBe(false);
     }
   );
 
@@ -139,28 +140,31 @@ test.describe('settings page behaviour', () => {
       await ui.goto();
       await ui.openTab('brokers');
 
-      const t212Toggle = page.locator('label.toggle').filter({
-        has: page.locator('#trading212Enabled'),
-      });
-      await expect(page.locator('#trading212Fields')).toBeHidden();
+      const card = page.locator('.broker-card').first();
+      const toggle = card.locator('label.toggle');
+      const enabled = card.locator('[data-field="enabled"]');
 
-      await t212Toggle.click();
-      await expect(page.locator('#trading212Enabled')).toBeChecked();
-      await expect(page.locator('#trading212Fields')).toBeVisible();
+      await expect(enabled).toBeChecked();
+      await expect(card.locator('.broker-fields')).toBeVisible();
 
-      await page.locator('label.checkbox-group').filter({ has: page.locator('#trading212Demo') }).click();
-      await expect(page.locator('#trading212BaseUrl')).toHaveValue(
+      await toggle.click();
+      await expect(enabled).not.toBeChecked();
+      await expect(card.locator('.broker-fields')).toBeHidden();
+
+      await toggle.click();
+      await expect(enabled).toBeChecked();
+      await expect(card.locator('.broker-fields')).toBeVisible();
+
+      const demo = card.locator('[data-field="demo"]');
+      await demo.check();
+      await expect(card.locator('[data-field="base_url"]')).toHaveValue(
         'https://demo.trading212.com/api/v0'
       );
 
-      await page.locator('label.checkbox-group').filter({ has: page.locator('#trading212Demo') }).click();
-      await expect(page.locator('#trading212BaseUrl')).toHaveValue(
+      await demo.uncheck();
+      await expect(card.locator('[data-field="base_url"]')).toHaveValue(
         'https://live.trading212.com/api/v0'
       );
-
-      await page.locator('label.checkbox-group').filter({ has: page.locator('#trading212Demo') }).click();
-      await t212Toggle.click();
-      await expect(page.locator('#trading212Fields')).toBeHidden();
     }
   );
 
@@ -170,13 +174,23 @@ test.describe('settings page behaviour', () => {
     async ({ page }) => {
       const config = cloneConfig({
         broker: {
-          trading212: {
-            enabled: true,
-            api_key: 'demo-key-123',
-            api_secret: 'demo-secret-456',
-            base_url: 'https://live.trading212.com/api/v0',
-            demo: false,
-          },
+          default: 'Trading212',
+          accounts: [
+            {
+              name: 'Trading212',
+              kind: 'trading212',
+              enabled: true,
+              api_key: 'demo-key-123',
+              api_secret: 'demo-secret-456',
+              base_url: 'https://live.trading212.com/api/v0',
+              demo: false,
+              host: '127.0.0.1',
+              port: 4002,
+              client_id: 1,
+              readonly: true,
+              timeout_seconds: 30,
+            },
+          ],
         },
       });
       await installFakeBridge(page, { config });
@@ -184,21 +198,36 @@ test.describe('settings page behaviour', () => {
       await ui.goto();
       await ui.openTab('brokers');
 
-      await expect(page.locator('#trading212ApiKey')).toHaveAttribute('type', 'password');
-      await expect(page.locator('#trading212ApiSecret')).toHaveAttribute('type', 'password');
-      await expect(page.locator('#trading212ApiKey')).toHaveValue('demo-key-123');
-      await expect(page.locator('#trading212ApiSecret')).toHaveValue('demo-secret-456');
+      const card = page.locator('.broker-card').first();
+      const apiKey = card.locator('[data-field="api_key"]');
+      const apiSecret = card.locator('[data-field="api_secret"]');
+      await expect(apiKey).toHaveAttribute('type', 'password');
+      await expect(apiSecret).toHaveAttribute('type', 'password');
+      // Stored secrets are never placed in DOM values; only a masked hint.
+      await expect(apiKey).toHaveValue('');
+      await expect(apiSecret).toHaveValue('');
+      await expect(apiKey).toHaveAttribute('placeholder', '••••-123');
+      await expect(apiSecret).toHaveAttribute('placeholder', /456$/);
 
-      // Clearing the masked field must not wipe the stored credential.
-      await page.locator('#trading212ApiKey').fill('');
+      // Saving without typing a new key must keep the stored credentials.
       await ui.save('brokers');
       await ui.expectToast('Saved to config.yaml.', 'ok');
 
-      const writes = await ui.writes();
+      let writes = await ui.writes();
       expect(writes).toHaveLength(1);
-      expect(writes[0].broker.trading212.api_key).toBe('demo-key-123');
-      expect(writes[0].broker.trading212.api_secret).toBe('demo-secret-456');
-      expect(writes[0].broker.trading212.enabled).toBe(true);
+      expect(writes[0].broker.accounts[0].api_key).toBe('demo-key-123');
+      expect(writes[0].broker.accounts[0].api_secret).toBe('demo-secret-456');
+      expect(writes[0].broker.accounts[0].enabled).toBe(true);
+
+      // Typing a new key rotates it; the untouched secret stays stored.
+      await apiKey.fill('rotated-key-999');
+      await ui.save('brokers');
+      await expect
+        .poll(async () => (await ui.writes()).length, { message: 'second write sent' })
+        .toBe(2);
+      writes = await ui.writes();
+      expect(writes[1].broker.accounts[0].api_key).toBe('rotated-key-999');
+      expect(writes[1].broker.accounts[0].api_secret).toBe('demo-secret-456');
     }
   );
 
@@ -260,7 +289,7 @@ test.describe('settings page behaviour', () => {
   );
 
   test(
-    'reset restores defaults without writing until Save',
+    'reload discards unsaved changes without writing until Save',
     { tag: ['@regression'] },
     async ({ page }) => {
       await installFakeBridge(page);
@@ -274,7 +303,7 @@ test.describe('settings page behaviour', () => {
 
       await expect(ui.field('lookbackDays')).toHaveValue('252');
       await expect(page.locator('#paperTrading')).toBeChecked();
-      await ui.expectToast('Defaults restored', 'ok');
+      await ui.expectToast('Reloaded from config.yaml', 'ok');
       expect(await ui.writes()).toHaveLength(0);
     }
   );
@@ -315,20 +344,80 @@ test.describe('settings page behaviour', () => {
       await ui.goto();
       await ui.openTab('brokers');
 
+      const card = page.locator('.broker-card').first();
+      const t212Toggle = card.locator('label.toggle');
+
+      // Disable the only account: nothing to test.
+      await t212Toggle.click();
       await page.locator('#btn-test-brokers').click();
       await expect(page.locator(SELECTORS.brokerOutput)).toBeVisible();
       await expect(page.locator(SELECTORS.brokerOutput)).toHaveText('No broker is enabled.');
       await ui.expectToast('Enable at least one broker to test it.', 'error');
 
-      const t212Toggle = page.locator('label.toggle').filter({
-        has: page.locator('#trading212Enabled'),
-      });
+      // Enable it again: the account name is used for the sync result.
       await t212Toggle.click();
       await page.locator('#btn-test-brokers').click();
       await expect(page.locator(SELECTORS.brokerOutput)).toContainText(
-        'trading212: Synced 0 positions from 1 broker(s), 0 failed'
+        'Trading212: Synced 0 positions from 1 broker(s), 0 failed'
       );
       await ui.expectToast('Broker check finished.', 'ok');
+    }
+  );
+
+  test(
+    'multiple named accounts can be added, made default and removed',
+    { tag: ['@regression'] },
+    async ({ page }) => {
+      await installFakeBridge(page);
+      const ui = new SettingsPage(page);
+      await ui.goto();
+      await ui.openTab('brokers');
+
+      await expect(page.locator('#brokerCards .broker-card')).toHaveCount(1);
+
+      await page.locator('#btn-add-account').click();
+      const cards = page.locator('#brokerCards .broker-card');
+      await expect(cards).toHaveCount(2);
+
+      // Rename the new account and mark it as the default.
+      const second = cards.nth(1);
+      await second.locator('[data-field="name"]').fill('Trading212 Live');
+      await second.locator('[data-field="demo"]').uncheck();
+      await second.locator('input[name="acc-default"]').check();
+      await expect(page.locator('#brokerSummary')).toContainText('default: Trading212 Live');
+
+      await ui.save('brokers');
+      await ui.expectToast('Saved to config.yaml.', 'ok');
+      const writes = await ui.writes();
+      expect(writes).toHaveLength(1);
+      expect(writes[0].broker.default).toBe('Trading212 Live');
+      expect(writes[0].broker.accounts).toHaveLength(2);
+      expect(writes[0].broker.accounts[1].name).toBe('Trading212 Live');
+      expect(writes[0].broker.accounts[1].demo).toBe(false);
+
+      // Removing the second account leaves one and resets the default to it.
+      await second.locator('[data-action="delete-account"]').click();
+      await expect(cards).toHaveCount(1);
+      await expect(page.locator('#brokerSummary')).toContainText('default: Trading212');
+    }
+  );
+
+  test(
+    'duplicate account names are rejected before writing config',
+    { tag: ['@regression'] },
+    async ({ page }) => {
+      await installFakeBridge(page);
+      const ui = new SettingsPage(page);
+      await ui.goto();
+      await ui.openTab('brokers');
+
+      await page.locator('#btn-add-account').click();
+      const second = page.locator('#brokerCards .broker-card').nth(1);
+      await second.locator('[data-field="name"]').fill('Trading212');
+
+      await ui.save('brokers');
+      await ui.expectToast('Broker account names must be unique: Trading212', 'error');
+      expect(await ui.writes()).toHaveLength(0);
     }
   );
 });

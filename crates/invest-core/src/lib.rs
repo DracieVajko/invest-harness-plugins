@@ -335,9 +335,9 @@ impl<'de> Deserialize<'de> for BrokerConfig {
         D: serde::Deserializer<'de>,
     {
         let raw = serde_json::Value::deserialize(deserializer)?;
-        let table = raw
-            .as_object()
-            .ok_or_else(|| <D::Error as serde::de::Error>::custom("broker config must be a mapping"))?;
+        let table = raw.as_object().ok_or_else(|| {
+            <D::Error as serde::de::Error>::custom("broker config must be a mapping")
+        })?;
         let default = table
             .get("default")
             .and_then(|v| v.as_str())
@@ -349,8 +349,8 @@ impl<'de> Deserialize<'de> for BrokerConfig {
             let mut accounts = Vec::with_capacity(entries.len());
             let mut seen = HashSet::new();
             for (i, entry) in entries.iter().enumerate() {
-                let mut acc: BrokerAccount =
-                    serde_json::from_value(entry.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+                let mut acc: BrokerAccount = serde_json::from_value(entry.clone())
+                    .map_err(<D::Error as serde::de::Error>::custom)?;
                 if acc.name.trim().is_empty() {
                     acc.name = format!("Account {}", i + 1);
                 }
@@ -368,7 +368,8 @@ impl<'de> Deserialize<'de> for BrokerConfig {
         // Historic shape: convert each present fixed broker into an account.
         let mut accounts = Vec::new();
         if let Some(v) = table.get("trading212") {
-            let cfg: Trading212Config = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            let cfg: Trading212Config = serde_json::from_value(v.clone())
+                .map_err(<D::Error as serde::de::Error>::custom)?;
             accounts.push(BrokerAccount {
                 name: "Trading212".into(),
                 kind: BrokerKind::Trading212,
@@ -385,7 +386,8 @@ impl<'de> Deserialize<'de> for BrokerConfig {
             });
         }
         if let Some(v) = table.get("alpaca") {
-            let cfg: AlpacaConfig = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            let cfg: AlpacaConfig = serde_json::from_value(v.clone())
+                .map_err(<D::Error as serde::de::Error>::custom)?;
             accounts.push(BrokerAccount {
                 name: "Alpaca".into(),
                 kind: BrokerKind::Alpaca,
@@ -402,7 +404,8 @@ impl<'de> Deserialize<'de> for BrokerConfig {
             });
         }
         if let Some(v) = table.get("ibkr") {
-            let cfg: IbkrConfig = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            let cfg: IbkrConfig = serde_json::from_value(v.clone())
+                .map_err(<D::Error as serde::de::Error>::custom)?;
             accounts.push(BrokerAccount {
                 name: "IBKR".into(),
                 kind: BrokerKind::Ibkr,
@@ -4819,19 +4822,36 @@ ibkr:
   readonly: true
 "#;
         let bc: BrokerConfig = serde_yaml::from_str(yaml).unwrap();
-        let mut cfg = EngineConfig::default();
-        cfg.broker = bc;
+        let cfg = EngineConfig {
+            broker: bc,
+            ..EngineConfig::default()
+        };
         let names: Vec<_> = cfg.broker.accounts.iter().map(|a| a.name.clone()).collect();
         assert_eq!(names, vec!["Trading212", "Alpaca", "IBKR"]);
-        let t212 = cfg.broker.accounts.iter().find(|a| a.name == "Trading212").unwrap();
+        let t212 = cfg
+            .broker
+            .accounts
+            .iter()
+            .find(|a| a.name == "Trading212")
+            .unwrap();
         assert_eq!(t212.kind, BrokerKind::Trading212);
         assert!(t212.enabled);
         assert_eq!(t212.api_key.as_deref(), Some("key-1"));
         assert!(t212.demo);
-        let alpaca = cfg.broker.accounts.iter().find(|a| a.name == "Alpaca").unwrap();
+        let alpaca = cfg
+            .broker
+            .accounts
+            .iter()
+            .find(|a| a.name == "Alpaca")
+            .unwrap();
         assert_eq!(alpaca.kind, BrokerKind::Alpaca);
         assert!(alpaca.demo); // paper -> demo
-        let ibkr = cfg.broker.accounts.iter().find(|a| a.name == "IBKR").unwrap();
+        let ibkr = cfg
+            .broker
+            .accounts
+            .iter()
+            .find(|a| a.name == "IBKR")
+            .unwrap();
         assert_eq!(ibkr.kind, BrokerKind::Ibkr);
         assert_eq!(ibkr.port, 4002);
         assert_eq!(ibkr.client_id, 7);
@@ -4874,7 +4894,10 @@ accounts:
         let bc: BrokerConfig = serde_yaml::from_str(yaml).unwrap();
         assert_eq!(bc.default, "Trading212 Live");
         let names: Vec<_> = bc.accounts.iter().map(|a| a.name.clone()).collect();
-        assert_eq!(names, vec!["Trading212 Demo", "Trading212 Live", "Alpaca Paper"]);
+        assert_eq!(
+            names,
+            vec!["Trading212 Demo", "Trading212 Live", "Alpaca Paper"]
+        );
         let serde = serde_yaml::to_string(&bc).unwrap();
         let back: BrokerConfig = serde_yaml::from_str(&serde).unwrap();
         assert_eq!(back.accounts.len(), 3);

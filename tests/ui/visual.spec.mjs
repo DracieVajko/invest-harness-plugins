@@ -134,15 +134,9 @@ test.describe('settings visual regression', () => {
       await expect(page).toHaveScreenshot('state-alerts-row-light.png', { fullPage: true });
 
       await ui.openTab('brokers');
-      await page
-        .locator('label.toggle')
-        .filter({ has: page.locator('#trading212Enabled') })
-        .click();
-      await page
-        .locator('label.checkbox-group')
-        .filter({ has: page.locator('#trading212Demo') })
-        .click();
-      await expect(page.locator('#trading212Fields')).toBeVisible();
+      const card = page.locator('.broker-card').first();
+      await card.locator('[data-field="demo"]').check();
+      await expect(card.locator('.broker-fields')).toBeVisible();
       await expect(page).toHaveScreenshot('state-brokers-enabled-light.png', { fullPage: true });
 
       await ui.openTab('alerts');

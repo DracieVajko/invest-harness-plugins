@@ -9,20 +9,23 @@ export const DEFAULT_CONFIG = {
     timezone: 'UTC',
   },
   broker: {
-    default: 'trading212',
-    trading212: {
-      api_key: null,
-      api_secret: null,
-      base_url: 'https://live.trading212.com/api/v0',
-      demo: false,
-    },
-    alpaca: {
-      api_key: null,
-      api_secret: null,
-      base_url: 'https://paper-api.alpaca.markets',
-      paper: true,
-    },
-    ibkr: { host: '127.0.0.1', port: 4002, client_id: 1, readonly: true },
+    default: 'Trading212',
+    accounts: [
+      {
+        name: 'Trading212',
+        kind: 'trading212',
+        enabled: true,
+        api_key: null,
+        api_secret: null,
+        base_url: 'https://live.trading212.com/api/v0',
+        demo: false,
+        host: '127.0.0.1',
+        port: 4002,
+        client_id: 1,
+        readonly: true,
+        timeout_seconds: 30,
+      },
+    ],
   },
   alerts: {
     default_take_profit: 500,
