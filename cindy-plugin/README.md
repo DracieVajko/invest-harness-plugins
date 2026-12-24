@@ -37,7 +37,7 @@ Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin
 | `invest_build_pie` | Score candidates and propose a 100% allocation (`risk_profile` required) |
 | `invest_alerts` | `action`: set / list / check / remove, with `symbol`, `take_profit`, `stop_loss`, `trailing_stop` |
 | `invest_news` | Recent news (`hours`, `symbols`) |
-| `invest_broker_sync` | Sync positions (`broker`: trading212 / all) |
+| `invest_broker_sync` | Sync positions (`account`: account name, or `all` for every account) |
 | `invest_reports` | List or read recent reports (`limit`, `read`, `format`) |
 | `invest_tax` | Slovak tax and tax-loss harvesting estimate (`realized_gains`, `realized_losses`, `exemption`, `other_taxable_income`, `tax_rate`, `health_rate`, `format`) |
 

@@ -341,11 +341,11 @@ impl McpServer {
                     .join("\n"))
             }
             "sync_broker" => {
-                let broker = args.get("broker").and_then(|v| v.as_str()).unwrap_or("all");
-                let names = if broker == "all" {
+                let account = args.get("account").and_then(|v| v.as_str()).unwrap_or("all");
+                let names = if account == "all" {
                     self.engine.broker_manager.names()
                 } else {
-                    vec![broker.to_string()]
+                    vec![account.to_string()]
                 };
                 if names.is_empty() {
                     anyhow::bail!("No broker configured");
@@ -370,7 +370,7 @@ impl McpServer {
                                 name, count, cash
                             ));
                         }
-                        Err(e) if broker == "all" => {
+                        Err(e) if account == "all" => {
                             failures += 1;
                             out.push_str(&format!("\n[{}] failed: {}", name, e));
                         }
@@ -596,8 +596,8 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "sync_broker",
-            "description": "Sync positions from broker accounts: one named broker, or all of them",
-            "inputSchema": { "type": "object", "properties": { "broker": { "type": "string", "enum": ["trading212", "alpaca", "ibkr", "all"], "default": "all" } } }
+            "description": "Sync positions from broker accounts: one named account, or all configured accounts",
+            "inputSchema": { "type": "object", "properties": { "account": { "type": "string", "description": "Name of the account to sync, as shown in the settings UI, or all to sync every account", "default": "all" } } }
         }),
         json!({
             "name": "build_pie",

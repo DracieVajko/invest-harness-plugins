@@ -1,6 +1,6 @@
 //! Invest Core - portfolio engine, single-file implementation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -150,12 +150,7 @@ impl Default for EngineConfig {
                 enable_fractional: true,
                 min_order_value: 10.0,
             },
-            broker: BrokerConfig {
-                default: "trading212".into(),
-                trading212: Trading212Config::default(),
-                alpaca: AlpacaConfig::default(),
-                ibkr: IbkrConfig::default(),
-            },
+            broker: BrokerConfig::default(),
             reporting: ReportingConfig {
                 output_dir: dd.join("reports"),
                 template_dir: None,
@@ -253,12 +248,179 @@ pub struct TradingConfig {
     pub min_order_value: f64,
 }
 
+/// Kind of broker the account talks to. Only Trading212 is wired to a live
+/// client in this build; Alpaca and IBKR accounts can be stored and listed,
+/// but syncing them reports "not implemented" until a client is added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BrokerKind {
+    Trading212,
+    Alpaca,
+    Ibkr,
+}
+
+/// One configured broker account. Multiple accounts per broker kind are
+/// supported, e.g. "Trading212 Demo" and "Trading212 Live".
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrokerAccount {
+    pub name: String,
+    pub kind: BrokerKind,
+    pub enabled: bool,
+    /// Trading212 API key / Alpaca key id.
+    pub api_key: Option<String>,
+    /// Trading212 API secret / Alpaca secret key.
+    pub api_secret: Option<String>,
+    /// Base API URL, e.g. https://demo.trading212.com/api/v0.
+    pub base_url: String,
+    /// Trading212 demo mode / Alpaca paper trading.
+    pub demo: bool,
+    /// Interactive Brokers host.
+    pub host: String,
+    /// Interactive Brokers API port.
+    pub port: u16,
+    /// Interactive Brokers client id.
+    pub client_id: i32,
+    /// Interactive Brokers read-only mode.
+    pub readonly: bool,
+    /// Request timeout in seconds (Trading212).
+    #[serde(default)]
+    pub timeout_seconds: u64,
+}
+
+impl Default for BrokerAccount {
+    fn default() -> Self {
+        Self {
+            name: "Trading212".into(),
+            kind: BrokerKind::Trading212,
+            enabled: true,
+            api_key: None,
+            api_secret: None,
+            base_url: "https://live.trading212.com/api/v0".into(),
+            demo: false,
+            host: "127.0.0.1".into(),
+            port: 4002,
+            client_id: 1,
+            readonly: true,
+            timeout_seconds: 30,
+        }
+    }
+}
+
+/// Broker configuration: a named list of accounts plus the default account.
+///
+/// Existing configs in the historic fixed-broker shape
+/// `{ default, trading212, alpaca, ibkr }` are converted automatically on
+/// load (see the custom `Deserialize` impl below).
+#[derive(Debug, Clone, Serialize)]
 pub struct BrokerConfig {
     pub default: String,
-    pub trading212: Trading212Config,
-    pub alpaca: AlpacaConfig,
-    pub ibkr: IbkrConfig,
+    pub accounts: Vec<BrokerAccount>,
+}
+
+impl Default for BrokerConfig {
+    fn default() -> Self {
+        Self {
+            default: "Trading212".into(),
+            accounts: vec![BrokerAccount::default()],
+        }
+    }
+}
+
+// Accepts both the current account-list shape and the historic fixed-broker
+// shape `{ default, trading212, alpaca, ibkr }`, converting old configs
+// automatically on first load.
+impl<'de> Deserialize<'de> for BrokerConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = serde_json::Value::deserialize(deserializer)?;
+        let table = raw
+            .as_object()
+            .ok_or_else(|| <D::Error as serde::de::Error>::custom("broker config must be a mapping"))?;
+        let default = table
+            .get("default")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Trading212")
+            .to_string();
+
+        // New shape: an explicit list of accounts.
+        if let Some(entries) = table.get("accounts").and_then(|v| v.as_array()) {
+            let mut accounts = Vec::with_capacity(entries.len());
+            let mut seen = HashSet::new();
+            for (i, entry) in entries.iter().enumerate() {
+                let mut acc: BrokerAccount =
+                    serde_json::from_value(entry.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+                if acc.name.trim().is_empty() {
+                    acc.name = format!("Account {}", i + 1);
+                }
+                if !seen.insert(acc.name.clone()) {
+                    return Err(<D::Error as serde::de::Error>::custom(format!(
+                        "duplicate broker account name: {}",
+                        acc.name
+                    )));
+                }
+                accounts.push(acc);
+            }
+            return Ok(BrokerConfig { default, accounts });
+        }
+
+        // Historic shape: convert each present fixed broker into an account.
+        let mut accounts = Vec::new();
+        if let Some(v) = table.get("trading212") {
+            let cfg: Trading212Config = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            accounts.push(BrokerAccount {
+                name: "Trading212".into(),
+                kind: BrokerKind::Trading212,
+                enabled: cfg.api_key.is_some(),
+                api_key: cfg.api_key,
+                api_secret: cfg.api_secret,
+                base_url: cfg.base_url,
+                demo: cfg.demo,
+                host: "127.0.0.1".into(),
+                port: 4002,
+                client_id: 1,
+                readonly: true,
+                timeout_seconds: cfg.timeout_seconds,
+            });
+        }
+        if let Some(v) = table.get("alpaca") {
+            let cfg: AlpacaConfig = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            accounts.push(BrokerAccount {
+                name: "Alpaca".into(),
+                kind: BrokerKind::Alpaca,
+                enabled: cfg.api_key.is_some(),
+                api_key: cfg.api_key,
+                api_secret: cfg.api_secret,
+                base_url: cfg.base_url,
+                demo: cfg.paper,
+                host: "127.0.0.1".into(),
+                port: 4002,
+                client_id: 1,
+                readonly: true,
+                timeout_seconds: 30,
+            });
+        }
+        if let Some(v) = table.get("ibkr") {
+            let cfg: IbkrConfig = serde_json::from_value(v.clone()).map_err(<D::Error as serde::de::Error>::custom)?;
+            accounts.push(BrokerAccount {
+                name: "IBKR".into(),
+                kind: BrokerKind::Ibkr,
+                enabled: true,
+                api_key: None,
+                api_secret: None,
+                base_url: format!("http://{}:{}", cfg.host, cfg.port),
+                demo: false,
+                host: cfg.host,
+                port: cfg.port,
+                client_id: cfg.client_id,
+                readonly: cfg.readonly,
+                timeout_seconds: 30,
+            });
+        }
+
+        Ok(BrokerConfig { default, accounts })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2210,6 +2372,9 @@ pub trait Broker: Send + Sync {
 pub struct BrokerManager {
     #[allow(dead_code)]
     config: Arc<EngineConfig>,
+    /// Every configured account, enabled or not (used for listing in the UI).
+    accounts: Vec<BrokerAccount>,
+    /// Implemented and enabled accounts, keyed by account name.
     brokers: HashMap<String, Box<dyn Broker>>,
     default_broker: String,
 }
@@ -2218,12 +2383,40 @@ impl BrokerManager {
     pub async fn new(c: Arc<EngineConfig>) -> AnyhowResult<Self> {
         let bc = c.broker.clone();
         let mut b: HashMap<String, Box<dyn Broker>> = HashMap::new();
-        let t212 = Trading212Broker::new(&bc.trading212)?;
-        b.insert("trading212".into(), Box::new(t212));
+        for acc in &bc.accounts {
+            if !acc.enabled {
+                continue;
+            }
+            match acc.kind {
+                BrokerKind::Trading212 => {
+                    let br = Trading212Broker::new(&Trading212Config {
+                        api_key: acc.api_key.clone(),
+                        api_secret: acc.api_secret.clone(),
+                        base_url: acc.base_url.clone(),
+                        demo: acc.demo,
+                        timeout_seconds: acc.timeout_seconds,
+                    })?;
+                    b.insert(acc.name.clone(), Box::new(br));
+                }
+                BrokerKind::Alpaca | BrokerKind::Ibkr => {
+                    // Account is stored and listed, but no live client yet.
+                    tracing::warn!(broker = %acc.name, kind = ?acc.kind, "broker client not implemented yet");
+                }
+            }
+        }
+        let default_broker = if bc.accounts.iter().any(|a| a.name == bc.default) {
+            bc.default
+        } else {
+            bc.accounts
+                .first()
+                .map(|a| a.name.clone())
+                .unwrap_or_default()
+        };
         Ok(Self {
             config: c,
+            accounts: bc.accounts,
             brokers: b,
-            default_broker: bc.default,
+            default_broker,
         })
     }
 
@@ -2232,6 +2425,32 @@ impl BrokerManager {
     }
     pub fn default_broker(&self) -> Option<&dyn Broker> {
         self.get_broker(&self.default_broker)
+    }
+
+    /// Name of the account that orders and portfolio sync fall back to.
+    pub fn default_name(&self) -> &str {
+        &self.default_broker
+    }
+
+    /// Names of every configured account, in a stable order.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.accounts.iter().map(|a| a.name.clone()).collect();
+        names.sort();
+        names
+    }
+
+    /// Enabled account names with a working client implementation.
+    pub fn enabled_names(&self) -> Vec<String> {
+        self.brokers.keys().cloned().collect()
+    }
+
+    /// Configure which account is the default for orders and portfolio sync.
+    pub fn set_default(&mut self, name: &str) -> AnyhowResult<()> {
+        if !self.accounts.iter().any(|a| a.name == name) {
+            anyhow::bail!("no such broker account: {name}");
+        }
+        self.default_broker = name.to_string();
+        Ok(())
     }
 
     pub async fn place_order(&self, d: &Decision) -> AnyhowResult<Order> {
@@ -2267,24 +2486,29 @@ impl BrokerManager {
         Ok(pos.into_iter().map(|p| (p.symbol.clone(), p)).collect())
     }
 
-    /// Names of every broker the config knows about, in a stable order.
-    pub fn names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.brokers.keys().cloned().collect();
-        names.sort();
-        names
-    }
-
-    /// Sync one named broker. An unknown name lists what is configured.
+    /// Sync one named account. An unknown name lists what is configured.
     pub async fn sync_broker(&self, name: &str) -> AnyhowResult<HashMap<String, BrokerPos>> {
         let br = self.get_broker(name).ok_or_else(|| {
             anyhow::anyhow!(
-                "Broker '{}' is not configured (available: {})",
+                "Account '{}' is not configured or not usable (available: {})",
                 name,
                 self.names().join(", ")
             )
         })?;
         let pos = br.get_positions().await?;
         Ok(pos.into_iter().map(|p| (p.symbol.clone(), p)).collect())
+    }
+
+    /// Sync every enabled account with an implemented client.
+    pub async fn sync_all(&self) -> Vec<(String, AnyhowResult<usize>)> {
+        let mut out = Vec::new();
+        for name in self.enabled_names() {
+            match self.sync_broker(&name).await {
+                Ok(pos) => out.push((name, Ok(pos.len()))),
+                Err(e) => out.push((name, Err(e))),
+            }
+        }
+        out
     }
 }
 
@@ -4572,5 +4796,116 @@ mod tests {
         assert_eq!(loaded.portfolio.base_currency, cfg.portfolio.base_currency);
         assert!(loaded.trading.paper_trading);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn broker_config_migrates_old_fixed_broker_shape() {
+        let yaml = r#"
+default: trading212
+trading212:
+  api_key: "key-1"
+  api_secret: "secret-1"
+  base_url: "https://demo.trading212.com/api/v0"
+  demo: true
+  timeout_seconds: 30
+alpaca:
+  api_key: "key-2"
+  base_url: "https://paper-api.alpaca.markets"
+  paper: true
+ibkr:
+  host: 127.0.0.1
+  port: 4002
+  client_id: 7
+  readonly: true
+"#;
+        let bc: BrokerConfig = serde_yaml::from_str(yaml).unwrap();
+        let mut cfg = EngineConfig::default();
+        cfg.broker = bc;
+        let names: Vec<_> = cfg.broker.accounts.iter().map(|a| a.name.clone()).collect();
+        assert_eq!(names, vec!["Trading212", "Alpaca", "IBKR"]);
+        let t212 = cfg.broker.accounts.iter().find(|a| a.name == "Trading212").unwrap();
+        assert_eq!(t212.kind, BrokerKind::Trading212);
+        assert!(t212.enabled);
+        assert_eq!(t212.api_key.as_deref(), Some("key-1"));
+        assert!(t212.demo);
+        let alpaca = cfg.broker.accounts.iter().find(|a| a.name == "Alpaca").unwrap();
+        assert_eq!(alpaca.kind, BrokerKind::Alpaca);
+        assert!(alpaca.demo); // paper -> demo
+        let ibkr = cfg.broker.accounts.iter().find(|a| a.name == "IBKR").unwrap();
+        assert_eq!(ibkr.kind, BrokerKind::Ibkr);
+        assert_eq!(ibkr.port, 4002);
+        assert_eq!(ibkr.client_id, 7);
+        assert!(ibkr.readonly);
+    }
+
+    #[test]
+    fn broker_config_new_shape_roundtrips() {
+        let yaml = r#"
+default: "Trading212 Live"
+accounts:
+  - name: "Trading212 Demo"
+    kind: trading212
+    enabled: true
+    base_url: "https://demo.trading212.com/api/v0"
+    demo: true
+    host: "127.0.0.1"
+    port: 4002
+    client_id: 1
+    readonly: true
+  - name: "Trading212 Live"
+    kind: trading212
+    enabled: true
+    base_url: "https://live.trading212.com/api/v0"
+    demo: false
+    host: "127.0.0.1"
+    port: 4002
+    client_id: 1
+    readonly: true
+  - name: "Alpaca Paper"
+    kind: alpaca
+    enabled: false
+    base_url: "https://paper-api.alpaca.markets"
+    demo: true
+    host: "127.0.0.1"
+    port: 4002
+    client_id: 1
+    readonly: true
+"#;
+        let bc: BrokerConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(bc.default, "Trading212 Live");
+        let names: Vec<_> = bc.accounts.iter().map(|a| a.name.clone()).collect();
+        assert_eq!(names, vec!["Trading212 Demo", "Trading212 Live", "Alpaca Paper"]);
+        let serde = serde_yaml::to_string(&bc).unwrap();
+        let back: BrokerConfig = serde_yaml::from_str(&serde).unwrap();
+        assert_eq!(back.accounts.len(), 3);
+        assert_eq!(back.default, "Trading212 Live");
+    }
+
+    #[tokio::test]
+    async fn broker_manager_names_and_default() {
+        let mut cfg = EngineConfig::default();
+        cfg.broker.accounts = vec![
+            BrokerAccount {
+                name: "Live".into(),
+                kind: BrokerKind::Trading212,
+                enabled: true,
+                ..Default::default()
+            },
+            BrokerAccount {
+                name: "Demo".into(),
+                kind: BrokerKind::Trading212,
+                enabled: false,
+                ..Default::default()
+            },
+        ];
+        cfg.broker.default = "Live".into();
+        let mgr = BrokerManager::new(Arc::new(cfg)).await.unwrap();
+        let names = mgr.names();
+        assert_eq!(names, vec!["Demo".to_string(), "Live".to_string()]);
+        assert_eq!(mgr.enabled_names(), vec!["Live".to_string()]);
+        assert_eq!(mgr.default_name(), "Live");
+        // disabled account has no client
+        assert!(mgr.get_broker("Demo").is_none());
+        assert!(mgr.get_broker("Live").is_some());
     }
 }

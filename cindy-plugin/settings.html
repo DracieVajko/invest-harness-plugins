@@ -762,93 +762,11 @@
       <h2>Broker connections</h2>
       <p class="section-lead">Enable the brokers the engine may sync positions from. Keys are saved to config.yaml.</p>
 
-      <div class="broker-card">
-        <div class="broker-header">
-          <div>
-            <div class="broker-name">Trading212</div>
-            <div class="broker-kind">Stocks &amp; ETFs via Trading212 API</div>
-          </div>
-          <label class="toggle">
-            <input type="checkbox" id="trading212Enabled" aria-label="Enable Trading212">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <div id="trading212Fields" class="broker-fields" style="display:none;">
-          <div class="field">
-            <label for="trading212ApiKey">API key</label>
-            <input type="password" id="trading212ApiKey" placeholder="Enter API key" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="trading212ApiSecret">API secret</label>
-            <input type="password" id="trading212ApiSecret" placeholder="Enter API secret" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="trading212BaseUrl">Base URL</label>
-            <input type="text" id="trading212BaseUrl" value="https://live.trading212.com/api/v0" autocomplete="off">
-          </div>
-          <label class="checkbox-group"><input type="checkbox" id="trading212Demo"> Demo / paper trading mode</label>
-          <p class="help-text">Keys come from Trading212 web → Settings → API access.</p>
-        </div>
-      </div>
+      <div id="brokerCards"></div>
 
-      <div class="broker-card">
-        <div class="broker-header">
-          <div>
-            <div class="broker-name">Alpaca</div>
-            <div class="broker-kind">US stocks via Alpaca API</div>
-          </div>
-          <label class="toggle">
-            <input type="checkbox" id="alpacaEnabled" aria-label="Enable Alpaca">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <div id="alpacaFields" class="broker-fields" style="display:none;">
-          <div class="field">
-            <label for="alpacaApiKey">API key</label>
-            <input type="password" id="alpacaApiKey" placeholder="Enter API key" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="alpacaApiSecret">API secret</label>
-            <input type="password" id="alpacaApiSecret" placeholder="Enter API secret" autocomplete="off">
-          </div>
-          <div class="field">
-            <label for="alpacaBaseUrl">Base URL</label>
-            <input type="text" id="alpacaBaseUrl" value="https://paper-api.alpaca.markets" autocomplete="off">
-          </div>
-          <label class="checkbox-group"><input type="checkbox" id="alpacaPaper" checked> Paper trading (paper-api.alpaca.markets)</label>
-          <p class="help-text">Keys come from the Alpaca dashboard → API keys.</p>
-        </div>
-      </div>
-
-      <div class="broker-card">
-        <div class="broker-header">
-          <div>
-            <div class="broker-name">Interactive Brokers (IBKR)</div>
-            <div class="broker-kind">Local TWS / IB Gateway connection</div>
-          </div>
-          <label class="toggle">
-            <input type="checkbox" id="ibkrEnabled" aria-label="Enable Interactive Brokers">
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <div id="ibkrFields" class="broker-fields" style="display:none;">
-          <div class="field-row">
-            <div class="field">
-              <label for="ibkrHost">Host</label>
-              <input type="text" id="ibkrHost" value="127.0.0.1" autocomplete="off">
-            </div>
-            <div class="field">
-              <label for="ibkrPort">Port</label>
-              <input type="number" id="ibkrPort" value="4002">
-            </div>
-          </div>
-          <div class="field">
-            <label for="ibkrClientId">Client ID</label>
-            <input type="number" id="ibkrClientId" value="1">
-          </div>
-          <label class="checkbox-group"><input type="checkbox" id="ibkrReadonly"> Read-only mode (recommended)</label>
-          <p class="help-text">Requires TWS or IB Gateway with the API enabled on port 4001 (live) or 4002 (paper).</p>
-        </div>
+      <div class="btn-group" style="margin-top: 10px;">
+        <button class="btn btn-secondary" id="btn-add-account" type="button">+ Pridať účet</button>
+        <span id="accountHint" class="save-hint" style="margin-left: 10px">Vyberte predvolený účet (rádiové tlačidlo v karte); používa sa pri synchronizácii a objednávkach.</span>
       </div>
     </div>
 

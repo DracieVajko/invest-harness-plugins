@@ -90,7 +90,7 @@ Recent news.
 Sync positions from brokers.
 
 **Parameters:**
-- `broker`: `"trading212"` | `"alpaca"` | `"ibkr"` | `"all"`
+- `account`: name of the account as shown in the settings UI, or `all` to sync every account
 
 Without API keys the engine reports which key is missing; put keys in
 `config.yaml`.

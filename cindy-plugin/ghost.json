@@ -246,15 +246,9 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "broker": {
+          "account": {
             "type": "string",
-            "enum": [
-              "trading212",
-              "alpaca",
-              "ibkr",
-              "all"
-            ],
-            "description": "Broker to sync"
+            "description": "Account name as shown in the settings UI, or all to sync every account."
           }
         }
       }
