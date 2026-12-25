@@ -37,6 +37,9 @@ const VISUAL_CSS = `
     text-shadow: none !important;
     caret-color: transparent !important;
   }
+  /* Keeps every help text at least 8px away from a line break, so small
+     glyph-width differences between OSes cannot change its line count. */
+  .help-text { padding-right: 24px !important; }
   /* Hide OS-specific scrollbar gutters so full-page images stay aligned. */
   html { scrollbar-width: none !important; }
   html::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
