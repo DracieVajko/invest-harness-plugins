@@ -97,6 +97,9 @@
 
   const pending = new Map();
   let requestSeq = 0;
+  // Unique per page load: reqId restarts at 1 on reload, and the brain caches
+  // replies by session+reqId to absorb the cold-start re-posts below.
+  const SESSION = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
   if (channel) {
     channel.onmessage = function (event) {
@@ -129,7 +132,7 @@
     const reqId = String(++requestSeq);
     return new Promise(function (resolve, reject) {
       pending.set(reqId, { resolve: resolve, reject: reject });
-      const payload = { type: 'settings-request', reqId: reqId, action: action, args: args };
+      const payload = { type: 'settings-request', reqId: reqId, session: SESSION, action: action, args: args };
       channel.postMessage(payload);
       wakePlugin();
       // Cold-start race: keep re-posting while the brain boots.

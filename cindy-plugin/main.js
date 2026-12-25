@@ -148,67 +148,90 @@ function reply(payload) {
   if (channel) channel.postMessage(payload);
 }
 
+/* The settings page re-posts a request every 1.5s until it gets an answer,
+ * because the brain boots on demand. Remember each request by session+reqId so
+ * a re-post only re-sends the stored reply instead of running the action again
+ * (broker sync spends broker calls; config_write rewrites the config file). */
+const settingsReplies = new Map();
+const SETTINGS_REPLY_TTL_MS = 5 * 60 * 1000;
+const SETTINGS_REPLY_MAX = 200;
+
+function pruneSettingsReplies() {
+  const cutoff = Date.now() - SETTINGS_REPLY_TTL_MS;
+  for (const [key, entry] of settingsReplies) {
+    if (entry.at < cutoff) settingsReplies.delete(key);
+  }
+  while (settingsReplies.size > SETTINGS_REPLY_MAX) {
+    settingsReplies.delete(settingsReplies.keys().next().value);
+  }
+}
+
+async function runSettingsRequest(msg) {
+  const reqId = msg.reqId;
+
+  try {
+    if (msg.action === 'status') {
+      const status = await callWorker('invest_status', {}, BUDGET.fast);
+      return { type: 'settings-response', reqId: reqId, ok: true, status: status };
+    }
+    if (msg.action === 'health') {
+      const health = await callWorker('invest_health', {}, BUDGET.fast);
+      return { type: 'settings-response', reqId: reqId, ok: true, health: health };
+    }
+    if (msg.action === 'broker') {
+      const broker = (msg.args && msg.args.broker) || 'all';
+      const result = await callWorker('invest_broker_sync', { broker: broker }, BUDGET.normal);
+      return { type: 'settings-response', reqId: reqId, ok: true, result: result };
+    }
+    if (msg.action === 'alerts') {
+      const result = await callWorker('invest_alerts', msg.args || {}, BUDGET.normal);
+      return { type: 'settings-response', reqId: reqId, ok: true, result: result };
+    }
+    if (msg.action === 'config_read') {
+      const raw = await requestWorker('config_read', {}, BUDGET.fast);
+      const result = parseWorkerJson(raw);
+      const ok = !!(result && result.ok !== false);
+      return {
+        type: 'settings-response',
+        reqId: reqId,
+        ok: ok,
+        config: ok ? (result && result.config) || {} : undefined,
+        error: ok ? undefined : { code: 'READ_FAILED', message: (result && result.error) || 'Read failed' },
+      };
+    }
+    if (msg.action === 'config_write') {
+      const raw = await requestWorker('config_write', msg.args || {}, BUDGET.fast);
+      const result = parseWorkerJson(raw);
+      const ok = !!(result && result.ok !== false);
+      return { type: 'settings-response', reqId: reqId, ok: ok, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } };
+    }
+    return {
+      type: 'settings-response',
+      reqId: reqId,
+      ok: false,
+      error: { code: 'UNKNOWN_ACTION', message: 'Unknown settings action: ' + msg.action },
+    };
+  } catch (err) {
+    return {
+      type: 'settings-response',
+      reqId: reqId,
+      ok: false,
+      error: { code: err.code || 'INTERNAL', message: (err && err.message) || 'Unexpected failure.' },
+    };
+  }
+}
+
 if (channel) {
   channel.onmessage = async function (event) {
     const msg = event.data;
     if (!msg || msg.type !== 'settings-request') return;
-    const reqId = msg.reqId;
-
-    try {
-      if (msg.action === 'status') {
-        const status = await callWorker('invest_status', {}, BUDGET.fast);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, status: status });
-        return;
-      }
-      if (msg.action === 'health') {
-        const health = await callWorker('invest_health', {}, BUDGET.fast);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, health: health });
-        return;
-      }
-      if (msg.action === 'broker') {
-        const broker = (msg.args && msg.args.broker) || 'all';
-        const result = await callWorker('invest_broker_sync', { broker: broker }, BUDGET.normal);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
-        return;
-      }
-      if (msg.action === 'alerts') {
-        const result = await callWorker('invest_alerts', msg.args || {}, BUDGET.normal);
-        reply({ type: 'settings-response', reqId: reqId, ok: true, result: result });
-        return;
-      }
-      if (msg.action === 'config_read') {
-        const raw = await requestWorker('config_read', {}, BUDGET.fast);
-        const result = parseWorkerJson(raw);
-        const ok = !!(result && result.ok !== false);
-        reply({
-          type: 'settings-response',
-          reqId: reqId,
-          ok: ok,
-          config: ok ? (result && result.config) || {} : undefined,
-          error: ok ? undefined : { code: 'READ_FAILED', message: (result && result.error) || 'Read failed' },
-        });
-        return;
-      }
-      if (msg.action === 'config_write') {
-        const raw = await requestWorker('config_write', msg.args || {}, BUDGET.fast);
-        const result = parseWorkerJson(raw);
-        const ok = !!(result && result.ok !== false);
-        reply({ type: 'settings-response', reqId: reqId, ok: ok, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } });
-        return;
-      }
-      reply({
-        type: 'settings-response',
-        reqId: reqId,
-        ok: false,
-        error: { code: 'UNKNOWN_ACTION', message: 'Unknown settings action: ' + msg.action },
-      });
-    } catch (err) {
-      reply({
-        type: 'settings-response',
-        reqId: reqId,
-        ok: false,
-        error: { code: err.code || 'INTERNAL', message: (err && err.message) || 'Unexpected failure.' },
-      });
+    const key = String(msg.session || '') + ':' + String(msg.reqId);
+    let entry = settingsReplies.get(key);
+    if (!entry) {
+      entry = { at: Date.now(), promise: runSettingsRequest(msg) };
+      settingsReplies.set(key, entry);
+      pruneSettingsReplies();
     }
+    reply(await entry.promise);
   };
 }

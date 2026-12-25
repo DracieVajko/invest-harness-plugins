@@ -146,3 +146,28 @@ test('settings page bridge can still read and write config directly', async () =
   assert.equal(writeReply.ok, true);
   assert.deepEqual(env.calls, ['config_read', 'config_write']);
 });
+
+test('re-posted settings request is answered from cache, not executed twice', async () => {
+  const env = loadMain(async () => ({ ok: true, result: { ok: true } }));
+  const channel = env.channels.find((c) => c.name === 'invest-connector');
+  assert.ok(channel, 'settings BroadcastChannel was created');
+
+  const request = {
+    type: 'settings-request',
+    reqId: 'r1',
+    session: 'page-A',
+    action: 'broker',
+    args: { broker: 'all' },
+  };
+  await channel.onmessage({ data: request });
+  await channel.onmessage({ data: request });
+  await channel.onmessage({ data: { ...request } });
+  assert.deepEqual(env.calls, ['invest_broker_sync']);
+  const replies = channel.posted.filter((m) => m.reqId === 'r1');
+  assert.equal(replies.length, 3);
+  assert.ok(replies.every((r) => r.type === 'settings-response' && r.ok === true));
+
+  // A reloaded settings page starts reqId at 1 again: a new session must run.
+  await channel.onmessage({ data: { ...request, session: 'page-B' } });
+  assert.deepEqual(env.calls, ['invest_broker_sync', 'invest_broker_sync']);
+});

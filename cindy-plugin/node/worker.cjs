@@ -62,7 +62,10 @@ function parseYaml(text) {
     } else {
       const m = content.match(/^([^:]+):\s*(.*)$/);
       if (m) {
-        entries.push({ i, indent, type: 'key', key: m[1].trim(), value: m[2].trim() });
+        const key = m[1].trim();
+        // Never let a config key reach Object.prototype while parsing.
+        if (key === '__proto__' || key === 'prototype' || key === 'constructor') continue;
+        entries.push({ i, indent, type: 'key', key, value: m[2].trim() });
       }
     }
   }

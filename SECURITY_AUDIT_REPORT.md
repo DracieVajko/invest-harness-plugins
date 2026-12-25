@@ -251,3 +251,44 @@ Quality: cargo fmt clean, rust clippy (`--all-targets -D warnings`) clean via th
 rustup toolchain, 44 Rust tests, 9 JS tests, 124 Playwright tests (8 skipped:
 visual regression is Chromium-only). Desloppify strict score after re-import:
 **70.9/100**.
+
+## Re-verification 2026-12-25 (overnight maintenance run)
+
+Scope: `D:\AI\Plugins\PortfolioAI\harness-plugin` (branch `master`, HEAD `570e5d1` at start,
+clean tree). Static scanners only - no active exploitation; `PUSH=no` (local commit only).
+
+| Tool | Command | Result |
+|---|---|---|
+| Gitleaks | git history + working tree | History: 1 false positive (old commit `7203b6ce`, `TAX_PREFS_KEY` localStorage key name, already renamed to `TAX_PREFS_STORE`). Working tree: 2 hits only in gitignored `target/debug/incremental` build artifacts; tracked sources clean. |
+| Semgrep | `--config p/security-audit --config p/secrets`, excluding `target`, `node_modules`, `tests`, `test-results` | 0 findings. |
+| OSV-Scanner | v2.7.1 `scan source --lockfile Cargo.lock --lockfile package-lock.json` | 328 + 5 packages; only informational unmaintained advisories: `chrono 0.4.46` (RUSTSEC-2026-0543), `unsafe-libyaml 0.2.11` (RUSTSEC-2024-0449); no fixed version. |
+| Trivy | `fs --scanners vuln,secret,misconfig` (run from repo root, skipping `target`, `node_modules`, `test-results`, `.desloppify`) | 0 vulnerabilities in `Cargo.lock`, no secrets, no misconfigurations. |
+| Cargo tests | `cargo test --workspace --offline` (baseline) | all workspace test binaries green (no Rust code changed in this run). Clippy unavailable on this host: clippy 0.1.100 vs rustc 1.99.1 (E0514 toolchain mismatch). |
+| JS tests | `npm run test:js` | 11 passed (was 9; 2 regression tests added). |
+| Playwright UI | `npm run test:ui` | 130 passed, 8 skipped (visual regression Chromium-only), 1.4m. |
+| Desloppify | `desloppify scan` / `next` / `status` | Strict 70.9/100; objective queue complete; 14 subjective review items remain as backlog. |
+
+### Fixed in this run
+
+- **Settings bridge replayed mutating requests** (desloppify review finding
+  `settings-bridge-replay`): the settings page re-posts a request every 1.5 s until the brain
+  answers, and `main.js` executed every post - so a slow cold start could run `invest_broker_sync`
+  or `config_write` several times. `settings-ui.js` now stamps each request with a per-page-load
+  `session` token; `main.js` caches the in-flight/settled reply by `session + reqId` (TTL 5 min,
+  max 200 entries) and a re-post only re-sends the stored reply. Regression test:
+  `re-posted settings request is answered from cache, not executed twice`.
+- **YAML config prototype keys** (`worker.cjs` `parseYaml`): keys named `__proto__`,
+  `prototype` or `constructor` are skipped while parsing `config.yaml`. Regression test:
+  `config keys never touch Object.prototype`.
+- Reviewed recent settings UI/broker-card code: DOM strings are escaped via `escapeHtml`
+  (double-quoted attributes), masked secret placeholders show only the last 4 characters,
+  `setByPath` already rejects prototype segments, config file stays owner-only (`0600` on POSIX).
+
+### Not tested / remaining
+
+- Semgrep and Trivy exclude `tests/`; test fixtures were not scanned.
+- Playwright visual regression snapshots are Chromium-only (8 skipped in webkit/firefox).
+- Desloppify subjective findings (e.g. hand-written `renderSettings`/`gatherConfig` field
+  pairs, broker field whitelist pruning unknown keys on save, YAML subset parser) remain open
+  backlog - not security-critical, larger refactors.
+- No secrets leaked in the new code; no HTTP endpoint changes in this run.

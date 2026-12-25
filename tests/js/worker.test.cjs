@@ -36,6 +36,14 @@ test('nested object followed by sibling key parses at the right level', () => {
   assert.deepStrictEqual(parsed, { root: { child: { value: 1 }, other: 2 }, sibling: 3 });
 });
 
+test('config keys never touch Object.prototype', () => {
+  const parsed = parseYaml(['__proto__:', '  polluted: true', 'safe: 1'].join('\n'));
+  assert.strictEqual(({}).polluted, undefined);
+  assert.strictEqual(Object.prototype.polluted, undefined);
+  assert.strictEqual(parsed.safe, 1);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), false);
+});
+
 test('engine replies split across chunks are reassembled into whole lines', () => {
   let buffer = '';
   let result = takeLines(buffer, '{"jsonrpc":"2.0","id":1,"res');
