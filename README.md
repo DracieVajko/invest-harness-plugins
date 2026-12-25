@@ -139,12 +139,12 @@ Everything is local. The engine only contacts Yahoo Finance (market data/news) a
 See [README-TESTING.md](README-TESTING.md) for the tool selection, test architecture, quality gates and release checklist.
 
 ```bash
-cargo test --workspace          # 36 Rust tests (28 core + 2 HTTP auth + 6 WebUI)
-npm run test:js                 # 13 plugin tests (main.js bridge/security, worker YAML, keyring argv safety)
+cargo test --workspace          # 54 Rust tests (39 core + 5 MCP + 3 HTTP + 7 WebUI)
+npm run test:js                 # 9 plugin tests (main.js bridge/security, worker YAML, keyring argv safety)
 npm ci && npx playwright install --with-deps chromium firefox webkit
 npm run test:ui:smoke           # Chromium smoke (@smoke)
 npm run test:ui                 # full matrix: Chromium, Firefox, WebKit (+ Chromium visual baselines)
-                                 # settings UI + WebUI: 118 checks (functional, security, a11y, responsive, visual)
+                                 # settings UI + WebUI: functional, security, a11y, responsive, visual specs
 npm run test:ui:a11y            # WCAG 2.2 AA / keyboard / reduced-motion subset
 npm run test:ui:visual          # Chromium visual regression
 npm run test:ui:security        # hostile config/alert/error text (DOM XSS probes)
