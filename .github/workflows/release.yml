@@ -69,16 +69,19 @@ jobs:
             file="$NAME.zip"
             7z a -tzip "$file" Invest > /dev/null
             # The Cindy plugin is a zip with its engine inside.
-            git archive --prefix=cindy/ HEAD:cindy-plugin | tar -x
-            mkdir cindy/bin && cp Invest/invest-mcp.exe cindy/bin/
+            git -C .. archive --prefix=cindy/ HEAD:cindy-plugin | tar -xf -
+            mkdir -p cindy/bin && cp Invest/invest-mcp.exe cindy/bin/
             version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' cindy/ghost.json | head -1)
             (cd cindy && 7z a -tzip "../invest-connector-$version.cindy" . > /dev/null)
+            rm -r cindy
           else
             file="$NAME.tar.gz"
             tar -czf "$file" Invest
           fi
-          if command -v sha256sum > /dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi > "$file.sha256"
-          cat "$file.sha256"
+          for file in invest-*; do
+            if command -v sha256sum > /dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi > "$file.sha256"
+            cat "$file.sha256"
+          done
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
