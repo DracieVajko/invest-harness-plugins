@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Result as AnyhowResult;
+use anyhow::{Context, Result as AnyhowResult};
 use chrono::{DateTime, Duration, Utc};
-use config::{Config, Environment, File, FileFormat};
 use num_traits::ToPrimitive;
 
+pub mod settings;
 pub mod tax;
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
@@ -32,51 +32,250 @@ pub struct EngineConfig {
     pub storage: StorageConfig,
     pub earnings: EarningsConfig,
     #[serde(default)]
+    pub alerts: AlertsConfig,
+    #[serde(default)]
+    pub news: NewsConfig,
+    #[serde(default)]
+    pub pie_builder: PieConfig,
+    #[serde(default)]
     pub advanced: AdvancedConfig,
 }
 
-impl EngineConfig {
-    pub fn load<P: AsRef<std::path::Path>>(path: P) -> AnyhowResult<Self> {
-        let p = path.as_ref();
-        let mut b = Config::builder()
-            .add_source(
-                File::new(p.to_str().unwrap_or("config.yaml"), FileFormat::Yaml).required(false),
-            )
-            .add_source(Environment::with_prefix("INVEST").separator("__"));
-        if let Some(d) = p.parent() {
-            for n in ["config.yaml", "config.yml"] {
-                let dp = d.join(n);
-                if dp.exists() {
-                    b = b.add_source(
-                        File::new(dp.to_str().unwrap_or_default(), FileFormat::Yaml)
-                            .required(false),
-                    );
+/// Merge `over` into `base`: mappings merge key by key, everything else
+/// (including lists) replaces the value below.
+pub fn merge_json(base: &mut serde_json::Value, over: serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(base), serde_json::Value::Object(over)) => {
+            for (key, value) in over {
+                match base.get_mut(&key) {
+                    // An empty `section:` in YAML is null; keep the defaults.
+                    Some(slot) if slot.is_object() && value.is_null() => {}
+                    Some(slot) => merge_json(slot, value),
+                    None => {
+                        base.insert(key, value);
+                    }
                 }
             }
         }
-        Ok(b.build()?.try_deserialize()?)
+        (slot, value) => *slot = value,
+    }
+}
+
+/// Write through a temporary file, so a crash never leaves half a file behind.
+/// `private` makes the file readable by its owner only (POSIX).
+pub fn write_atomic(path: &std::path::Path, text: &str, private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", Uuid::new_v4().simple()));
+    let tmp = path.with_file_name(name);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let result = options
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// `config.yaml` in the user profile, used when no `--config` is given.
+pub fn default_config_path() -> PathBuf {
+    dirs::config_dir()
+        .map(|dir| dir.join("invest-connector").join("config.yaml"))
+        .unwrap_or_else(|| PathBuf::from("config.yaml"))
+}
+
+/// `~/x` means "x in the home folder", also on Windows.
+fn expand_home(path: &mut PathBuf) {
+    if let (Ok(rest), Some(home)) = (path.strip_prefix("~"), dirs::home_dir()) {
+        *path = home.join(rest);
+    }
+}
+
+impl EngineConfig {
+    /// Read a config file. Settings missing in the file keep their defaults and
+    /// `INVEST__SECTION__KEY` environment variables win over the file.
+    pub fn load<P: AsRef<std::path::Path>>(path: P) -> AnyhowResult<Self> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        Self::from_yaml(&text, std::env::vars_os())
+            .with_context(|| format!("invalid configuration in {}", path.display()))
     }
 
+    /// Like [`Self::load`], but a missing file (normal on the first run) means
+    /// defaults. A file that exists and is broken stays an error: running with
+    /// defaults would hide it and a later save would overwrite it.
     pub fn load_or_default<P: AsRef<std::path::Path>>(path: P) -> AnyhowResult<Self> {
-        // No file is the normal first-run case: defaults, no warning.
-        if !path.as_ref().exists() {
-            return Ok(Self::default());
-        }
-        match Self::load(path) {
-            Ok(cfg) => Ok(cfg),
-            Err(e) => {
-                tracing::warn!(error = %e, "config failed to load; check its syntax");
-                Ok(Self::default())
-            }
+        if path.as_ref().exists() {
+            Self::load(path)
+        } else {
+            Self::from_yaml("", std::env::vars_os())
         }
     }
 
+    /// Defaults, then the YAML text, then the environment overrides.
+    pub fn from_yaml(
+        text: &str,
+        env: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    ) -> AnyhowResult<Self> {
+        let mut tree = serde_json::to_value(Self::default())?;
+        let file: serde_json::Value =
+            serde_yaml::from_str(text).context("the file is not valid YAML")?;
+        match file {
+            serde_json::Value::Null => {}
+            serde_json::Value::Object(_) => {
+                // Accounts are a list (or the historic per-broker shape), so the
+                // default account must not mix with the configured ones.
+                if file.get("broker").is_some_and(|b| b.is_object()) {
+                    tree["broker"] = serde_json::json!({});
+                }
+                merge_json(&mut tree, file);
+            }
+            _ => anyhow::bail!("the file must contain `section:` blocks"),
+        }
+        for (name, value) in env {
+            let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+                continue;
+            };
+            let Some(path) = name.strip_prefix("INVEST__") else {
+                continue;
+            };
+            let value = serde_yaml::from_str(value)
+                .unwrap_or_else(|_| serde_json::Value::String(value.into()));
+            let over = path
+                .to_lowercase()
+                .rsplit("__")
+                .fold(value, |inner, key| serde_json::json!({ key: inner }));
+            merge_json(&mut tree, over);
+        }
+        let mut cfg: Self = serde_json::from_value(tree)?;
+        expand_home(&mut cfg.general.data_dir);
+        expand_home(&mut cfg.reporting.output_dir);
+        expand_home(&mut cfg.storage.sqlite_path);
+        Ok(cfg)
+    }
+
+    /// Keep everything (portfolio, runs, reports) under one folder.
+    pub fn use_data_dir(&mut self, dir: PathBuf) {
+        self.reporting.output_dir = dir.join("reports");
+        self.storage.sqlite_path = dir.join("invest.db");
+        self.general.data_dir = dir;
+    }
+
+    /// Reject values the engine cannot work with, naming the setting.
     pub fn validate(&self) -> AnyhowResult<()> {
         if self.general.data_dir.as_os_str().is_empty() {
             anyhow::bail!("data_dir must be set");
         }
-        if self.portfolio.base_currency.is_empty() {
+        let currency = &self.portfolio.base_currency;
+        if currency.is_empty() {
             anyhow::bail!("base_currency must be set");
+        }
+        if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_uppercase()) {
+            anyhow::bail!("portfolio.base_currency must be a currency code such as EUR");
+        }
+        let (p, m, s) = (&self.portfolio, &self.market_data, &self.signals);
+        let (r, t) = (&self.risk, &self.trading);
+        for (name, value, min, max) in [
+            (
+                "portfolio.min_cash_reserve_pct",
+                p.min_cash_reserve_pct,
+                0.0,
+                100.0,
+            ),
+            (
+                "portfolio.max_positions",
+                p.max_positions as f64,
+                1.0,
+                10_000.0,
+            ),
+            (
+                "market_data.cache_ttl_seconds",
+                m.cache_ttl_seconds as f64,
+                0.0,
+                86_400.0,
+            ),
+            (
+                "signals.lookback_days",
+                s.lookback_days as f64,
+                30.0,
+                3_650.0,
+            ),
+            (
+                "signals.min_signal_strength",
+                s.min_signal_strength,
+                0.0,
+                1.0,
+            ),
+            ("signals.rsi_period", s.rsi_period as f64, 2.0, 200.0),
+            ("signals.rsi_oversold", s.rsi_oversold, 0.0, 100.0),
+            ("signals.rsi_overbought", s.rsi_overbought, 0.0, 100.0),
+            ("signals.ma_short", s.ma_short as f64, 2.0, 1_000.0),
+            ("signals.ma_long", s.ma_long as f64, 3.0, 2_000.0),
+            ("risk.max_position_pct", r.max_position_pct, 0.1, 100.0),
+            ("risk.max_correlation", r.max_correlation, 0.0, 1.0),
+            ("risk.stop_loss_pct", r.stop_loss_pct, 0.0, 100.0),
+            ("risk.trailing_stop_pct", r.trailing_stop_pct, 0.0, 100.0),
+            (
+                "risk.max_daily_trades",
+                r.max_daily_trades as f64,
+                0.0,
+                1_000.0,
+            ),
+            (
+                "trading.max_daily_loss_pct",
+                t.max_daily_loss_pct,
+                0.0,
+                100.0,
+            ),
+            ("trading.min_order_value", t.min_order_value, 0.0, 1e9),
+            (
+                "news.lookahead_hours",
+                self.news.lookahead_hours as f64,
+                1.0,
+                720.0,
+            ),
+            (
+                "pie_builder.max_stocks",
+                self.pie_builder.max_stocks as f64,
+                1.0,
+                50.0,
+            ),
+        ] {
+            if !(min..=max).contains(&value) {
+                anyhow::bail!("{name} must be between {min} and {max}, not {value}");
+            }
+        }
+        if s.rsi_oversold >= s.rsi_overbought {
+            anyhow::bail!("signals.rsi_oversold must be lower than signals.rsi_overbought");
+        }
+        if s.ma_short >= s.ma_long {
+            anyhow::bail!("signals.ma_short must be lower than signals.ma_long");
+        }
+        if s.enable_technical && s.lookback_days < s.ma_long {
+            anyhow::bail!("signals.lookback_days must be at least signals.ma_long");
+        }
+        if !RISK_PROFILES.contains(&self.pie_builder.default_risk_profile.as_str()) {
+            anyhow::bail!(
+                "pie_builder.default_risk_profile must be one of {}",
+                RISK_PROFILES.join(", ")
+            );
         }
         Ok(())
     }
@@ -174,10 +373,73 @@ impl Default for EngineConfig {
                 alert_on_surprise: true,
                 surprise_threshold_pct: 5.0,
             },
+            alerts: AlertsConfig::default(),
+            news: NewsConfig::default(),
+            pie_builder: PieConfig::default(),
             advanced: AdvancedConfig::default(),
         }
     }
 }
+
+/// Risk profiles the pie builder knows.
+pub const RISK_PROFILES: [&str; 3] = ["conservative", "moderate", "aggressive"];
+
+/// Defaults for new alert rules, in the portfolio currency.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertsConfig {
+    pub default_take_profit: f64,
+    pub default_stop_loss: f64,
+}
+impl Default for AlertsConfig {
+    fn default() -> Self {
+        Self {
+            default_take_profit: 500.0,
+            default_stop_loss: -100.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewsConfig {
+    /// How many past hours of news to show.
+    pub lookahead_hours: u32,
+    /// Symbols to follow in addition to the holdings.
+    pub track_symbols: Vec<String>,
+}
+impl Default for NewsConfig {
+    fn default() -> Self {
+        Self {
+            lookahead_hours: 28,
+            track_symbols: vec![],
+        }
+    }
+}
+
+/// Defaults for the pie builder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PieConfig {
+    pub default_risk_profile: String,
+    pub max_stocks: usize,
+    pub preferred_sectors: Vec<String>,
+    pub excluded_symbols: Vec<String>,
+}
+impl Default for PieConfig {
+    fn default() -> Self {
+        Self {
+            default_risk_profile: "moderate".into(),
+            max_stocks: 10,
+            preferred_sectors: vec![],
+            excluded_symbols: vec![],
+        }
+    }
+}
+
+// The sections below also carry settings that older versions offered but the
+// engine never used (for example `signals.macd_*` or `storage.backup_*`). They
+// are kept so existing files load unchanged; no front end offers them.
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneralConfig {
@@ -262,6 +524,7 @@ pub enum BrokerKind {
 /// One configured broker account. Multiple accounts per broker kind are
 /// supported, e.g. "Trading212 Demo" and "Trading212 Live".
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrokerAccount {
     pub name: String,
     pub kind: BrokerKind,
@@ -280,10 +543,9 @@ pub struct BrokerAccount {
     pub port: u16,
     /// Interactive Brokers client id.
     pub client_id: i32,
-    /// Interactive Brokers read-only mode.
+    /// Never send orders through this account.
     pub readonly: bool,
     /// Request timeout in seconds (Trading212).
-    #[serde(default)]
     pub timeout_seconds: u64,
 }
 
@@ -321,7 +583,11 @@ impl Default for BrokerConfig {
     fn default() -> Self {
         Self {
             default: "Trading212".into(),
-            accounts: vec![BrokerAccount::default()],
+            // Off until a key is entered, so a sync does not fail on first use.
+            accounts: vec![BrokerAccount {
+                enabled: false,
+                ..BrokerAccount::default()
+            }],
         }
     }
 }
@@ -556,6 +822,17 @@ pub struct Position {
     pub last_updated: DateTime<Utc>,
     pub tags: Vec<String>,
     pub notes: Option<String>,
+    /// Units of the portfolio currency for one unit of `currency`. Prices stay
+    /// in `currency`; values and P&L are in the portfolio currency.
+    #[serde(default = "one")]
+    pub fx_rate: Decimal,
+    /// What the position really cost in the portfolio currency, when known.
+    #[serde(default)]
+    pub cost_basis: Option<Decimal>,
+}
+
+fn one() -> Decimal {
+    Decimal::ONE
 }
 
 impl Position {
@@ -582,17 +859,37 @@ impl Position {
             last_updated: now,
             tags: vec![],
             notes: None,
+            fx_rate: Decimal::ONE,
+            cost_basis: None,
         }
+    }
+
+    /// Add the same holding from another account.
+    fn absorb(&mut self, other: Position) {
+        let quantity = self.quantity + other.quantity;
+        let cost = |p: &Position| p.cost_basis.unwrap_or(p.quantity * p.avg_cost * p.fx_rate);
+        self.cost_basis = Some(cost(self) + cost(&other));
+        if quantity != Decimal::ZERO {
+            self.avg_cost =
+                (self.avg_cost * self.quantity + other.avg_cost * other.quantity) / quantity;
+        }
+        self.quantity = quantity;
+        self.first_purchased = self.first_purchased.min(other.first_purchased);
+        self.update_price(self.current_price);
     }
 
     pub fn update_price(&mut self, price: Decimal) {
         self.current_price = price;
-        self.market_value = self.quantity * price;
-        self.unrealized_pnl = self.market_value - (self.quantity * self.avg_cost);
-        if self.avg_cost != Decimal::ZERO {
-            self.unrealized_pnl_pct =
-                (self.unrealized_pnl / (self.quantity * self.avg_cost)) * Decimal::from(100);
-        }
+        self.market_value = self.quantity * price * self.fx_rate;
+        let cost = self
+            .cost_basis
+            .unwrap_or(self.quantity * self.avg_cost * self.fx_rate);
+        self.unrealized_pnl = self.market_value - cost;
+        self.unrealized_pnl_pct = if cost == Decimal::ZERO {
+            Decimal::ZERO
+        } else {
+            self.unrealized_pnl / cost * Decimal::from(100)
+        };
         self.last_updated = Utc::now();
     }
 
@@ -736,15 +1033,54 @@ impl PortfolioManager {
     pub async fn refresh(&self) -> AnyhowResult<PortfolioState> {
         let mut st = self.state.write().await;
         let syms: Vec<String> = st.positions.keys().cloned().collect();
-        if !syms.is_empty() {
-            let quotes = self.market_data.get_quotes(&syms).await?;
-            for (s, q) in quotes {
-                if let Some(p) = st.positions.get_mut(&s) {
-                    p.update_price(q.price);
+        let quotes = if syms.is_empty() {
+            HashMap::new()
+        } else {
+            // Offline is not fatal: the last known prices stay in place.
+            self.market_data
+                .get_quotes(&syms)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "prices were not refreshed");
+                    HashMap::new()
+                })
+        };
+        let base = st.base_currency.clone();
+        let mut day_change = Decimal::ZERO;
+        for (s, q) in quotes {
+            let Some(p) = st.positions.get_mut(&s) else {
+                continue;
+            };
+            if let Some(currency) = &q.currency {
+                // A foreign ticker is translated for the price source; never mix
+                // in a quote of another listing.
+                if s.ends_with("_EQ") && *currency != p.currency {
+                    continue;
+                }
+                match self.market_data.fx_rate(currency, &base).await {
+                    Ok(rate) => {
+                        p.fx_rate = rate;
+                        p.currency = currency.clone();
+                    }
+                    Err(e) => {
+                        tracing::warn!(symbol = %s, error = %e, "exchange rate not available");
+                        if *currency != p.currency {
+                            continue;
+                        }
+                    }
                 }
             }
+            p.update_price(q.price);
+            day_change += p.quantity * q.change * p.fx_rate;
         }
         st.recalculate();
+        let before = st.total_value - day_change;
+        st.day_change = day_change;
+        st.day_change_pct = if before == Decimal::ZERO {
+            Decimal::ZERO
+        } else {
+            day_change / before * Decimal::from(100)
+        };
         Ok(st.clone())
     }
 
@@ -776,6 +1112,9 @@ impl PortfolioManager {
                         t.symbol.clone(),
                     )
                 });
+                pos.cost_basis = pos
+                    .cost_basis
+                    .map(|c| c + (t.price * t.quantity + t.fees) * pos.fx_rate);
                 let tc = pos.avg_cost * pos.quantity + t.price * t.quantity + t.fees;
                 pos.quantity += t.quantity;
                 if pos.quantity != Decimal::ZERO {
@@ -797,6 +1136,10 @@ impl PortfolioManager {
                     let proceeds = t.price * t.quantity - t.fees;
                     let cost_basis = pos.avg_cost * t.quantity;
                     pos.realized_pnl += proceeds - cost_basis;
+                    if pos.quantity != Decimal::ZERO {
+                        let left = (pos.quantity - t.quantity) / pos.quantity;
+                        pos.cost_basis = pos.cost_basis.map(|c| c * left);
+                    }
                     pos.quantity -= t.quantity;
                     if pos.quantity == Decimal::ZERO {
                         st.positions.remove(&t.symbol);
@@ -837,6 +1180,9 @@ pub struct Quote {
     pub prev_close: Option<Decimal>,
     pub timestamp: DateTime<Utc>,
     pub source: String,
+    /// Currency of the prices above.
+    #[serde(default)]
+    pub currency: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1041,13 +1387,25 @@ impl MarketDataProvider {
         anyhow::bail!("All market data providers failed")
     }
 
+    /// Units of `to` for one unit of `from`.
+    pub async fn fx_rate(&self, from: &str, to: &str) -> AnyhowResult<Decimal> {
+        if from == to {
+            return Ok(Decimal::ONE);
+        }
+        let rate = self.get_quote(&format!("{from}{to}=X")).await?.price;
+        if rate <= Decimal::ZERO {
+            anyhow::bail!("no exchange rate from {from} to {to}");
+        }
+        Ok(rate)
+    }
+
     pub async fn get_history(&self, s: &str, i: &str, d: u32) -> AnyhowResult<Vec<PriceBar>> {
         self.primary.get_history(s, i, d).await
     }
 
     pub async fn fetch_snapshot(&self, ps: &PortfolioState) -> AnyhowResult<MarketSnapshot> {
         let syms: Vec<String> = ps.positions.keys().cloned().collect();
-        let q = self.get_quotes(&syms).await?;
+        let q = self.get_quotes(&syms).await.unwrap_or_default();
         let idx: Vec<String> = ["SPY", "QQQ", "DIA", "IWM", "^VIX"]
             .iter()
             .map(|s| s.to_string())
@@ -1117,6 +1475,40 @@ pub struct SymbolInfo {
     pub currency: String,
 }
 
+/// Trading 212 names foreign listings like `SAPd_EQ`; Yahoo uses `SAP.DE`.
+fn yahoo_symbol(symbol: &str) -> String {
+    let Some(rest) = symbol.strip_suffix("_EQ") else {
+        return symbol.to_string();
+    };
+    for (suffix, yahoo) in [
+        ("_BE", ".BR"),
+        ("_PT", ".LS"),
+        ("_AT", ".VI"),
+        ("l", ".L"),
+        ("d", ".DE"),
+        ("p", ".PA"),
+        ("a", ".AS"),
+        ("m", ".MI"),
+        ("e", ".MC"),
+        ("s", ".SW"),
+    ] {
+        if let Some(name) = rest.strip_suffix(suffix) {
+            return format!("{}{yahoo}", name.trim_matches('_').replace('_', "-"));
+        }
+    }
+    symbol.to_string()
+}
+
+/// Prices quoted in pence and the like: (main currency, divisor).
+fn main_currency(currency: &str) -> (String, Decimal) {
+    match currency {
+        "GBp" | "GBX" => ("GBP".into(), Decimal::from(100)),
+        "ZAc" => ("ZAR".into(), Decimal::from(100)),
+        "ILA" => ("ILS".into(), Decimal::from(100)),
+        other => (other.to_string(), Decimal::ONE),
+    }
+}
+
 struct YahooProvider {
     client: reqwest::Client,
 }
@@ -1140,7 +1532,11 @@ impl MarketDataProviderTrait for YahooProvider {
         let base = "https://query1.finance.yahoo.com/v8/finance/chart";
         let mut q = HashMap::new();
         for sym in s {
-            let url = format!("{}/{}?range=1d&interval=1d", base, urlencoding::encode(sym));
+            let url = format!(
+                "{}/{}?range=1d&interval=1d",
+                base,
+                urlencoding::encode(&yahoo_symbol(sym))
+            );
             let r = match self.client.get(&url).send().await {
                 Ok(r) => r,
                 Err(_) => continue,
@@ -1159,16 +1555,20 @@ impl MarketDataProviderTrait for YahooProvider {
                 Some(m) => m,
                 None => continue,
             };
+            let (currency, unit) =
+                main_currency(meta.get("currency").and_then(|v| v.as_str()).unwrap_or(""));
             let dec = |k: &str| {
                 meta.get(k)
                     .and_then(|v| v.as_f64())
-                    .map(|v| Decimal::try_from(v).unwrap_or(Decimal::ZERO))
+                    .and_then(|v| Decimal::try_from(v).ok())
+                    .map(|v| v / unit)
             };
-            let price = dec("regularMarketPrice").unwrap_or(Decimal::ZERO);
-            let prev_close = dec("chartPreviousClose");
-            let change = dec("fulldayChange")
-                .or_else(|| prev_close.map(|pc| price - pc))
-                .unwrap_or(Decimal::ZERO);
+            // No price is "no quote", not a price of zero.
+            let Some(price) = dec("regularMarketPrice").filter(|p| *p > Decimal::ZERO) else {
+                continue;
+            };
+            let prev_close = dec("chartPreviousClose").filter(|p| *p > Decimal::ZERO);
+            let change = prev_close.map(|pc| price - pc).unwrap_or(Decimal::ZERO);
             q.insert(
                 sym.clone(),
                 Quote {
@@ -1180,8 +1580,8 @@ impl MarketDataProviderTrait for YahooProvider {
                     ask_size: None,
                     volume: meta.get("regularMarketVolume").and_then(|v| v.as_u64()),
                     change,
-                    change_pct: dec("regularMarketChangePercent")
-                        .or_else(|| dec("fulldayChangePercent"))
+                    change_pct: prev_close
+                        .map(|pc| change / pc * Decimal::from(100))
                         .unwrap_or(Decimal::ZERO),
                     high: dec("regularMarketDayHigh"),
                     low: dec("regularMarketDayLow"),
@@ -1189,6 +1589,7 @@ impl MarketDataProviderTrait for YahooProvider {
                     prev_close,
                     timestamp: Utc::now(),
                     source: "yahoo".into(),
+                    currency: Some(currency).filter(|c| !c.is_empty()),
                 },
             );
         }
@@ -1206,7 +1607,7 @@ impl MarketDataProviderTrait for YahooProvider {
         let p2 = Utc::now().timestamp();
         let url = format!(
             "https://query1.finance.yahoo.com/v8/finance/chart/{}?period1={}&period2={}&interval=1d",
-            urlencoding::encode(s),
+            urlencoding::encode(&yahoo_symbol(s)),
             p1,
             p2
         );
@@ -1502,11 +1903,11 @@ impl TechnicalGen {
         let mut ag = g[..per].iter().sum::<Decimal>() / Decimal::from(per);
         let mut al = l[..per].iter().sum::<Decimal>() / Decimal::from(per);
         let mk = |ag: Decimal, al: Decimal| -> Decimal {
-            let rs = if al == Decimal::ZERO {
-                Decimal::MAX
-            } else {
-                ag / al
-            };
+            // Only gains: RSI is 100 (1 + MAX would overflow).
+            if al == Decimal::ZERO {
+                return Decimal::from(100);
+            }
+            let rs = ag / al;
             Decimal::from(100) - (Decimal::from(100) / (Decimal::ONE + rs))
         };
         let mut r = vec![mk(ag, al)];
@@ -1641,6 +2042,23 @@ impl Default for PreTradeCheck {
     }
 }
 
+/// A configured number as an exact decimal.
+fn pct(value: f64) -> Decimal {
+    Decimal::try_from(value).unwrap_or(Decimal::ZERO)
+}
+
+/// Cash left for buying after the configured reserve.
+fn spendable_cash(p: &PortfolioState, c: &EngineConfig) -> Decimal {
+    let reserve = p.total_value * pct(c.portfolio.min_cash_reserve_pct) / Decimal::from(100);
+    (p.cash - reserve).max(Decimal::ZERO)
+}
+
+/// True when today's loss reached the limit; 0 switches the limit off.
+fn daily_loss_reached(p: &PortfolioState, c: &EngineConfig) -> bool {
+    let limit = pct(c.trading.max_daily_loss_pct);
+    limit > Decimal::ZERO && p.day_change_pct <= -limit
+}
+
 pub struct RiskManager {
     config: Arc<EngineConfig>,
     portfolio: Arc<PortfolioManager>,
@@ -1707,6 +2125,39 @@ impl RiskManager {
             });
         }
 
+        let max_positions = self.config.portfolio.max_positions;
+        if p.positions.len() > max_positions {
+            violations.push(RiskViolation {
+                rule: "max_positions".into(),
+                current_value: Decimal::from(p.positions.len()),
+                limit: Decimal::from(max_positions),
+                severity: ViolationSeverity::Warning,
+                message: format!("{} positions, limit {}", p.positions.len(), max_positions),
+            });
+        }
+
+        let stop = pct(self.config.risk.stop_loss_pct);
+        if stop > Decimal::ZERO {
+            let mut losers: Vec<_> = p
+                .positions
+                .values()
+                .filter(|x| x.unrealized_pnl_pct <= -stop)
+                .collect();
+            losers.sort_by_key(|x| x.unrealized_pnl_pct);
+            for x in losers {
+                violations.push(RiskViolation {
+                    rule: "stop_loss".into(),
+                    current_value: -x.unrealized_pnl_pct,
+                    limit: stop,
+                    severity: ViolationSeverity::Critical,
+                    message: format!(
+                        "{} is down {:.1}%, stop loss {:.1}%",
+                        x.symbol, -x.unrealized_pnl_pct, stop
+                    ),
+                });
+            }
+        }
+
         let (v95, v99, es) = Self::var(p);
         let vl = p.total_value * Decimal::from_f64_retain(0.05).unwrap_or(Decimal::ZERO);
         if v95 > vl {
@@ -1715,7 +2166,11 @@ impl RiskManager {
                 current_value: v95,
                 limit: vl,
                 severity: ViolationSeverity::Critical,
-                message: format!("VaR 95% ${:.2} exceeds ${:.2}", v95, vl),
+                message: format!(
+                    "VaR 95% {} exceeds {}",
+                    money(v95, &p.base_currency),
+                    money(vl, &p.base_currency)
+                ),
             });
         }
 
@@ -1786,6 +2241,7 @@ impl RiskManager {
             .unwrap_or(Decimal::ZERO)
     }
 
+    /// A rule of thumb from the number of positions, not measured from prices.
     fn corr(p: &PortfolioState) -> Decimal {
         match p.positions.len() {
             0 | 1 => Decimal::ZERO,
@@ -1795,40 +2251,22 @@ impl RiskManager {
         }
     }
 
+    /// A rough estimate: assumes that the invested part moves like a broad
+    /// index (15 % volatility a year). Cash carries no market risk.
     fn var(p: &PortfolioState) -> (Decimal, Decimal, Decimal) {
         let pv = Decimal::from_f64_retain(0.15).unwrap();
         let dv = pv / Decimal::from_f64_retain(252.0_f64.sqrt()).unwrap();
         (
-            p.total_value * dv * Decimal::from_f64_retain(1.645).unwrap(),
-            p.total_value * dv * Decimal::from_f64_retain(2.326).unwrap(),
-            p.total_value * dv * Decimal::from_f64_retain(2.06).unwrap(),
+            p.invested * dv * Decimal::from_f64_retain(1.645).unwrap(),
+            p.invested * dv * Decimal::from_f64_retain(2.326).unwrap(),
+            p.invested * dv * Decimal::from_f64_retain(2.06).unwrap(),
         )
     }
 
-    fn liq(p: &PortfolioState) -> Decimal {
-        if p.positions.is_empty() {
-            return Decimal::from(100);
-        }
-        let mut s = Decimal::ZERO;
-        let mut c = 0;
-        for pos in p.positions.values() {
-            let sc = if pos.market_value > Decimal::from(1_000_000_000) {
-                Decimal::from(90)
-            } else if pos.market_value > Decimal::from(100_000_000) {
-                Decimal::from(70)
-            } else if pos.market_value > Decimal::from(10_000_000) {
-                Decimal::from(50)
-            } else {
-                Decimal::from(30)
-            };
-            s += sc;
-            c += 1;
-        }
-        if c > 0 {
-            s / Decimal::from(c)
-        } else {
-            Decimal::from(100)
-        }
+    /// There is no volume data, so liquidity is unknown: no penalty in the
+    /// score, and no front end shows it.
+    fn liq(_: &PortfolioState) -> Decimal {
+        Decimal::from(100)
     }
 
     fn mkt_risk(p: &PortfolioState) -> Decimal {
@@ -1871,6 +2309,14 @@ impl RiskManager {
             .max(Decimal::ZERO)
     }
 
+    /// Exchange rate from the currency of a listing to the portfolio currency.
+    async fn fx_to_base(&self, sym: &str, base: &str) -> AnyhowResult<Decimal> {
+        let market = &self.portfolio.market_data;
+        let quote = market.get_quote(sym).await?;
+        let currency = quote.currency.context("its currency is unknown")?;
+        market.fx_rate(&currency, base).await
+    }
+
     pub async fn check_pre_trade(
         &self,
         sym: &str,
@@ -1879,9 +2325,35 @@ impl RiskManager {
         px: Decimal,
     ) -> AnyhowResult<PreTradeCheck> {
         let p = self.portfolio.refresh().await?;
-        let ov = qty * px;
+        // `px` is in the currency of the instrument, limits are in ours.
         let mut w = Vec::new();
         let mut ok = true;
+        let fx = match p.positions.get(sym) {
+            Some(x) => x.fx_rate,
+            None => match self.fx_to_base(sym, &p.base_currency).await {
+                Ok(rate) => rate,
+                Err(e) => {
+                    w.push(format!("The order value cannot be checked: {e}"));
+                    ok = false;
+                    Decimal::ONE
+                }
+            },
+        };
+        let ov = qty * px * fx;
+
+        let sent = self.portfolio.storage.orders_today().await?;
+        let daily = self.config.risk.max_daily_trades;
+        if sent >= daily as usize {
+            w.push(format!("Daily trade limit reached ({sent} of {daily})"));
+            ok = false;
+        }
+        if ov < pct(self.config.trading.min_order_value) {
+            w.push(format!(
+                "Order value {:.2} is below the minimum {:.2}",
+                ov, self.config.trading.min_order_value
+            ));
+            ok = false;
+        }
 
         if act == TradeAction::Buy || act == TradeAction::Add {
             let cv = p
@@ -1903,8 +2375,22 @@ impl RiskManager {
                 ));
                 ok = false;
             }
-            if ov > p.cash {
-                w.push("Insufficient cash".into());
+            if ov > spendable_cash(&p, &self.config) {
+                w.push("Insufficient cash above the cash reserve".into());
+                ok = false;
+            }
+            if cv == Decimal::ZERO && p.positions.len() >= self.config.portfolio.max_positions {
+                w.push(format!(
+                    "Position limit reached ({})",
+                    self.config.portfolio.max_positions
+                ));
+                ok = false;
+            }
+            if daily_loss_reached(&p, &self.config) {
+                w.push(format!(
+                    "Daily loss limit reached ({:.2}%, limit {:.2}%)",
+                    p.day_change_pct, self.config.trading.max_daily_loss_pct
+                ));
                 ok = false;
             }
         }
@@ -2006,29 +2492,26 @@ pub struct TraderConfig {
     pub min_confidence: Decimal,
     pub max_position_size_pct: Decimal,
     pub min_order_value: Decimal,
-    pub slippage_tolerance_bps: u32,
     pub enable_fractional: bool,
     pub max_daily_trades: u32,
-    pub rebalance_threshold_pct: Decimal,
 }
 
-impl From<TradingConfig> for TraderConfig {
-    fn from(c: TradingConfig) -> Self {
+impl From<&EngineConfig> for TraderConfig {
+    fn from(c: &EngineConfig) -> Self {
         Self {
-            min_signal_strength: Decimal::from_f64_retain(0.3).unwrap(),
-            min_confidence: Decimal::from_f64_retain(0.5).unwrap(),
-            max_position_size_pct: Decimal::from_f64_retain(10.0).unwrap(),
-            min_order_value: Decimal::from_f64_retain(c.min_order_value).unwrap_or(Decimal::ZERO),
-            slippage_tolerance_bps: c.slippage_tolerance_bps,
-            enable_fractional: c.enable_fractional,
-            max_daily_trades: c.max_open_orders,
-            rebalance_threshold_pct: Decimal::from_f64_retain(5.0).unwrap(),
+            min_signal_strength: pct(c.signals.min_signal_strength),
+            min_confidence: Decimal::new(5, 1),
+            max_position_size_pct: pct(c.risk.max_position_pct),
+            min_order_value: pct(c.trading.min_order_value),
+            enable_fractional: c.trading.enable_fractional,
+            max_daily_trades: c.risk.max_daily_trades,
         }
     }
 }
 
 pub struct Trader {
-    config: Arc<TraderConfig>,
+    engine: Arc<EngineConfig>,
+    config: TraderConfig,
     portfolio: Arc<PortfolioManager>,
     market: Arc<MarketDataProvider>,
 }
@@ -2040,7 +2523,8 @@ impl Trader {
         m: Arc<MarketDataProvider>,
     ) -> AnyhowResult<Self> {
         Ok(Self {
-            config: Arc::new(c.trading.clone().into()),
+            config: c.as_ref().into(),
+            engine: c,
             portfolio: p,
             market: m,
         })
@@ -2066,12 +2550,16 @@ impl Trader {
             if act == TradeAction::Hold {
                 continue;
             }
+            if act == TradeAction::Buy && daily_loss_reached(&ps, &self.engine) {
+                continue;
+            }
             let qty = self.calc_qty(&sym, act, strength, &ps).await?;
             if qty <= Decimal::ZERO {
                 continue;
             }
             let px = self.get_px(&sym).await?;
-            if qty * px < self.config.min_order_value {
+            let fx = ps.positions.get(&sym).map_or(Decimal::ONE, |p| p.fx_rate);
+            if qty * px * fx < self.config.min_order_value {
                 continue;
             }
             d.push(Decision::new(
@@ -2127,18 +2615,14 @@ impl Trader {
         match act {
             TradeAction::Buy | TradeAction::Add => {
                 let mv = ps.total_value * (self.config.max_position_size_pct / Decimal::from(100));
-                let av = if act == TradeAction::Buy {
-                    ps.cash.min(mv)
-                } else {
-                    let cur = ps
-                        .positions
-                        .get(sym)
-                        .map(|p| p.market_value)
-                        .unwrap_or(Decimal::ZERO);
-                    (mv - cur).max(Decimal::ZERO)
-                };
+                let held = ps.positions.get(sym);
+                // Room up to the position limit, paid from cash above the reserve.
+                let room = mv - held.map_or(Decimal::ZERO, |p| p.market_value);
+                let av = spendable_cash(ps, &self.engine)
+                    .min(room)
+                    .max(Decimal::ZERO);
                 let tgt = av * strength;
-                let p = self.get_px(sym).await?;
+                let p = self.get_px(sym).await? * held.map_or(Decimal::ONE, |p| p.fx_rate);
                 if p == Decimal::ZERO {
                     return Ok(Decimal::ZERO);
                 }
@@ -2317,7 +2801,19 @@ pub struct BrokerPos {
     pub market_value: Decimal,
     pub unrealized_pnl: Decimal,
     pub unrealized_pnl_pct: Decimal,
+    /// Currency of the prices.
     pub currency: String,
+    /// Currency of `market_value`, `unrealized_pnl` and `cost_basis`.
+    #[serde(default)]
+    pub account_currency: String,
+    /// Units of the account currency for one unit of `currency`, when known.
+    #[serde(default)]
+    pub fx_rate: Option<Decimal>,
+    #[serde(default)]
+    pub cost_basis: Option<Decimal>,
+    /// When the position was opened (decides the Slovak one-year tax test).
+    #[serde(default)]
+    pub opened_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2373,7 +2869,6 @@ pub trait Broker: Send + Sync {
 }
 
 pub struct BrokerManager {
-    #[allow(dead_code)]
     config: Arc<EngineConfig>,
     /// Every configured account, enabled or not (used for listing in the UI).
     accounts: Vec<BrokerAccount>,
@@ -2456,12 +2951,28 @@ impl BrokerManager {
         Ok(())
     }
 
-    pub async fn place_order(&self, d: &Decision) -> AnyhowResult<Order> {
+    /// The last gate before a broker. Reached only through
+    /// [`InvestEngine::submit_order`]; refuses in paper mode and for read-only
+    /// accounts, whatever the caller checked.
+    async fn place_order(&self, d: &Decision) -> AnyhowResult<Order> {
+        if self.config.trading.paper_trading {
+            anyhow::bail!("Paper trading is on: no order was sent");
+        }
+        if self
+            .accounts
+            .iter()
+            .any(|a| a.name == self.default_broker && a.readonly)
+        {
+            anyhow::bail!(
+                "Account '{}' is read-only: no order was sent",
+                self.default_broker
+            );
+        }
         let br = self
             .default_broker()
             .ok_or_else(|| anyhow::anyhow!("No broker configured"))?;
         br.place_order(&OrderReq {
-            symbol: d.symbol.clone(),
+            symbol: t212_ticker(&d.symbol),
             side: match d.action {
                 TradeAction::Buy | TradeAction::Add => OrderSide::Buy,
                 TradeAction::Sell | TradeAction::Trim => OrderSide::Sell,
@@ -2528,6 +3039,18 @@ fn t212_symbol(ticker: &str) -> String {
     }
 }
 
+/// The reverse of [`t212_symbol`]: broker tickers for plain US symbols.
+fn t212_ticker(symbol: &str) -> String {
+    if symbol.ends_with("_EQ") {
+        symbol.to_string()
+    } else {
+        format!("{}_US_EQ", symbol.replace(['-', '.'], "_"))
+    }
+}
+
+const T212_LIVE: &str = "https://live.trading212.com/api/v0";
+const T212_DEMO: &str = "https://demo.trading212.com/api/v0";
+
 struct Trading212Broker {
     cfg: Trading212Config,
     client: reqwest::Client,
@@ -2547,10 +3070,15 @@ impl Trading212Broker {
             );
         }
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(c.timeout_seconds))
+            .timeout(std::time::Duration::from_secs(c.timeout_seconds.max(1)))
             .build()?;
+        let mut cfg = c.clone();
+        // An account marked as demo must never reach the live server.
+        if cfg.demo && base == T212_LIVE {
+            cfg.base_url = T212_DEMO.into();
+        }
         Ok(Self {
-            cfg: c.clone(),
+            cfg,
             client,
             connected: false,
         })
@@ -2561,11 +3089,13 @@ impl Trading212Broker {
             .cfg
             .api_key
             .as_deref()
+            .filter(|v| !v.is_empty())
             .ok_or_else(|| anyhow::anyhow!("Trading212 API key not set"))?;
         let secret = self
             .cfg
             .api_secret
             .as_deref()
+            .filter(|v| !v.is_empty())
             .ok_or_else(|| anyhow::anyhow!("Trading212 API secret not set"))?;
         Ok(req.basic_auth(key, Some(secret)))
     }
@@ -2588,10 +3118,61 @@ impl Trading212Broker {
     }
 
     async fn get_json(&self, path: &str) -> AnyhowResult<serde_json::Value> {
+        self.get_json_if_found(path).await?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "Trading212 API returned HTTP 404 from {}",
+                self.cfg.base_url
+            )
+        })
+    }
+
+    /// Like [`Self::get_json`], with `None` when the server has no such endpoint.
+    async fn get_json_if_found(&self, path: &str) -> AnyhowResult<Option<serde_json::Value>> {
         let url = format!("{}{}", self.cfg.base_url.trim_end_matches('/'), path);
         let r = self.with_auth(self.client.get(&url))?.send().await?;
+        if r.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
         Self::ensure_success(&r, &self.cfg.base_url)?;
-        Ok(r.json().await?)
+        Ok(Some(r.json().await?))
+    }
+
+    /// Positions in the shape of the current API (`/equity/positions`).
+    fn parse_position(i: &serde_json::Value) -> Option<BrokerPos> {
+        let dec = |pointer: &str| {
+            i.pointer(pointer)
+                .and_then(|x| x.as_f64())
+                .and_then(|x| Decimal::try_from(x).ok())
+        };
+        let text = |pointer: &str| i.pointer(pointer).and_then(|x| x.as_str());
+        let ticker = text("/instrument/ticker")?;
+        let quantity = dec("/quantity")?;
+        let current_price = dec("/currentPrice")?;
+        let market_value = dec("/walletImpact/currentValue")?;
+        let cost = dec("/walletImpact/totalCost");
+        let unrealized_pnl = dec("/walletImpact/unrealizedProfitLoss")
+            .or_else(|| cost.map(|c| market_value - c))
+            .unwrap_or_default();
+        // GBX prices are pence.
+        let (currency, unit) = main_currency(text("/instrument/currency")?);
+        let native = quantity * current_price / unit;
+        Some(BrokerPos {
+            symbol: t212_symbol(ticker),
+            quantity,
+            avg_cost: dec("/averagePricePaid").unwrap_or_default() / unit,
+            current_price: current_price / unit,
+            market_value,
+            unrealized_pnl,
+            unrealized_pnl_pct: match cost {
+                Some(c) if c != Decimal::ZERO => unrealized_pnl / c * Decimal::from(100),
+                _ => Decimal::ZERO,
+            },
+            account_currency: text("/walletImpact/currency").unwrap_or(&currency).into(),
+            currency,
+            fx_rate: (native != Decimal::ZERO).then(|| market_value / native),
+            cost_basis: cost,
+            opened_at: text("/createdAt").and_then(parse_time),
+        })
     }
 
     async fn account_currency(&self) -> AnyhowResult<String> {
@@ -2601,6 +3182,13 @@ impl Trading212Broker {
             .unwrap_or("USD")
             .to_string())
     }
+}
+
+fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .or_else(|_| DateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f%z"))
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
 }
 
 #[async_trait::async_trait]
@@ -2623,6 +3211,33 @@ impl Broker for Trading212Broker {
         self.connected
     }
     async fn get_account(&self) -> AnyhowResult<Account> {
+        // Current API first; the older endpoints stay as a fallback.
+        if let Some(d) = self.get_json_if_found("/equity/account/summary").await? {
+            let dec = |pointer: &str| {
+                d.pointer(pointer)
+                    .and_then(|v| v.as_f64())
+                    .and_then(|v| Decimal::try_from(v).ok())
+            };
+            let free = dec("/cash/availableToTrade")
+                .context("Trading212 did not report the available cash")?;
+            // Cash waiting in pies or for orders still belongs to the account.
+            let cash = free
+                + dec("/cash/inPies").unwrap_or_default()
+                + dec("/cash/reservedForOrders").unwrap_or_default();
+            return Ok(Account {
+                id: "trading212".into(),
+                name: "Trading212".into(),
+                currency: d
+                    .get("currency")
+                    .and_then(|v| v.as_str())
+                    .context("Trading212 did not report the account currency")?
+                    .to_string(),
+                cash,
+                equity: dec("/totalValue").unwrap_or_default(),
+                buying_power: free,
+                ..Account::default()
+            });
+        }
         let d = self.get_json("/equity/account/cash").await?;
         let dec = |k: &str| {
             d.get(k)
@@ -2654,6 +3269,19 @@ impl Broker for Trading212Broker {
         })
     }
     async fn get_positions(&self) -> AnyhowResult<Vec<BrokerPos>> {
+        if let Some(d) = self.get_json_if_found("/equity/positions").await? {
+            let rows = d
+                .as_array()
+                .context("Trading212 returned an unexpected list of positions")?;
+            // A position that cannot be read must not silently vanish.
+            return rows
+                .iter()
+                .map(|row| {
+                    Self::parse_position(row)
+                        .context("Trading212 returned a position in an unknown format")
+                })
+                .collect();
+        }
         let d = self.get_json("/equity/portfolio").await?;
         let account_currency = self
             .account_currency()
@@ -2708,6 +3336,13 @@ impl Broker for Trading212Broker {
                     unrealized_pnl,
                     unrealized_pnl_pct,
                     currency,
+                    account_currency: account_currency.clone(),
+                    fx_rate: None,
+                    cost_basis: None,
+                    opened_at: i
+                        .get("initialFillDate")
+                        .and_then(|x| x.as_str())
+                        .and_then(parse_time),
                 });
             }
         }
@@ -2773,9 +3408,12 @@ impl Broker for Trading212Broker {
         Ok(Order {
             id: d
                 .get("id")
-                .and_then(|x| x.as_str())
-                .map(String::from)
-                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                .and_then(|x| match x {
+                    serde_json::Value::String(id) => Some(id.clone()),
+                    serde_json::Value::Number(id) => Some(id.to_string()),
+                    _ => None,
+                })
+                .context("The broker accepted the order but returned no order id")?,
             client_order_id: o.client_order_id.clone(),
             symbol: o.symbol.clone(),
             side: o.side,
@@ -2879,6 +3517,10 @@ pub struct EarningsTracker {
 }
 
 impl EarningsTracker {
+    /// Shown instead of "no upcoming earnings", which would be a false answer.
+    pub const UNAVAILABLE: &'static str =
+        "This version has no source of earnings dates, so upcoming earnings cannot be checked.";
+
     pub async fn new(c: Arc<EngineConfig>, _m: Arc<MarketDataProvider>) -> AnyhowResult<Self> {
         Ok(Self {
             config: Arc::new(c.earnings.clone()),
@@ -2962,6 +3604,9 @@ pub struct PortfolioSummary {
     pub day_change: Decimal,
     pub day_change_pct: Decimal,
     pub positions_count: usize,
+    /// Currency of every amount in the report.
+    #[serde(default = "usd")]
+    pub base_currency: String,
     pub top_holdings: Vec<HoldingSummary>,
     pub sector_allocation: HashMap<String, Decimal>,
 }
@@ -3046,6 +3691,28 @@ pub struct ReportMetadata {
     pub generation_time_ms: u64,
 }
 
+fn usd() -> String {
+    "USD".into()
+}
+
+/// An amount with its currency: `€12.50`, `-$3.00`, `120.00 CZK`.
+pub fn money(value: Decimal, currency: &str) -> String {
+    let sign = if value < Decimal::ZERO { "-" } else { "" };
+    let amount = value.abs();
+    match currency {
+        "USD" => format!("{sign}${amount:.2}"),
+        "EUR" => format!("{sign}€{amount:.2}"),
+        "GBP" => format!("{sign}£{amount:.2}"),
+        other => format!("{sign}{amount:.2} {other}"),
+    }
+}
+
+/// Like [`money`], with a plus sign for gains.
+pub fn money_signed(value: Decimal, currency: &str) -> String {
+    let plus = if value > Decimal::ZERO { "+" } else { "" };
+    format!("{plus}{}", money(value, currency))
+}
+
 pub struct ReportGenerator {
     config: Arc<ReportingConfig>,
 }
@@ -3128,6 +3795,7 @@ impl ReportGenerator {
                 day_change: p.day_change,
                 day_change_pct: p.day_change_pct,
                 positions_count: p.positions.len(),
+                base_currency: p.base_currency.clone(),
                 top_holdings: top,
                 sector_allocation: p.sector_allocation.clone(),
             },
@@ -3230,14 +3898,28 @@ impl ReportGenerator {
             r.id
         ));
         let ps = &r.portfolio_summary;
-        md.push_str(&format!("## Portfolio\n- **Total:** ${:.2}\n- **Cash:** ${:.2}\n- **Invested:** ${:.2}\n- **Unrealized P&L:** ${:+.2}\n- **Day Change:** ${:+.2} ({:+.2}%)\n- **Positions:** {}\n\n", ps.total_value, ps.cash, ps.invested, ps.unrealized_pnl, ps.day_change, ps.day_change_pct, ps.positions_count));
+        let cur = ps.base_currency.as_str();
+        md.push_str(&format!(
+            "## Portfolio\n- **Total:** {}\n- **Cash:** {}\n- **Invested:** {}\n- **Unrealized P&L:** {}\n- **Day Change:** {} ({:+.2}%)\n- **Positions:** {}\n\n",
+            money(ps.total_value, cur),
+            money(ps.cash, cur),
+            money(ps.invested, cur),
+            money_signed(ps.unrealized_pnl, cur),
+            money_signed(ps.day_change, cur),
+            ps.day_change_pct,
+            ps.positions_count
+        ));
         md.push_str(
             "### Top Holdings\n| Symbol | Value | Weight | P&L | P&L% |\n|---|---|---|---|---|\n",
         );
         for h in &ps.top_holdings {
             md.push_str(&format!(
-                "| {} | ${:.2} | {:.1}% | ${:+.2} | {:+.2}% |\n",
-                h.symbol, h.market_value, h.weight_pct, h.unrealized_pnl, h.unrealized_pnl_pct
+                "| {} | {} | {:.1}% | {} | {:+.2}% |\n",
+                h.symbol,
+                money(h.market_value, cur),
+                h.weight_pct,
+                money_signed(h.unrealized_pnl, cur),
+                h.unrealized_pnl_pct
             ));
         }
         md.push_str("\n## Signals\n| Symbol | Type | Source | Strength | Confidence | Rationale |\n|---|---|---|---|---|---|\n");
@@ -3253,11 +3935,15 @@ impl ReportGenerator {
             ));
         }
         let ra = &r.risk_assessment;
-        md.push_str(&format!("\n## Risk\n- **Score:** {:.1}/100\n- **Max Position:** {:.1}%\n- **VaR 95% 1d:** ${:.2}\n\n", ra.portfolio_risk_score, ra.max_position_risk, ra.var_95_1d));
+        md.push_str(&format!("\n## Risk\n- **Score:** {:.1}/100\n- **Max Position:** {:.1}%\n- **VaR 95% 1d (rough, assumes 15% yearly volatility):** {}\n\n", ra.portfolio_risk_score, ra.max_position_risk, money(ra.var_95_1d, cur)));
+        for v in &ra.violations {
+            md.push_str(&format!("- {}\n", v.message));
+        }
+        md.push('\n');
         md.push_str("## Decisions\n| Symbol | Action | Qty | Price | Priority | Rationale |\n|---|---|---|---|---|---|\n");
         for d in &r.decisions {
             md.push_str(&format!(
-                "| {} | {} | {} | ${:.2} | {} | {} |\n",
+                "| {} | {} | {:.4} | {:.2} | {} | {} |\n",
                 d.symbol, d.action, d.quantity, d.estimated_price, d.priority, d.rationale
             ));
         }
@@ -3284,10 +3970,17 @@ pub struct Storage {
 
 impl Storage {
     pub async fn new(c: &EngineConfig) -> AnyhowResult<Self> {
-        let dd = PathBuf::from(&c.storage.sqlite_path)
-            .parent()
-            .unwrap_or(&PathBuf::from("."))
-            .to_path_buf();
+        // Everything lives in the data folder. Older versions used the folder of
+        // `storage.sqlite_path`; keep reading it while it is the one with data.
+        let has_data = |dir: &std::path::Path| {
+            dir.join("positions.json").exists() || dir.join("runs").exists()
+        };
+        let mut dd = c.general.data_dir.clone();
+        if let Some(old) = c.storage.sqlite_path.parent() {
+            if !old.as_os_str().is_empty() && !has_data(&dd) && has_data(old) {
+                dd = old.to_path_buf();
+            }
+        }
         std::fs::create_dir_all(&dd)?;
         std::fs::create_dir_all(dd.join("runs"))?;
         Ok(Self { data_dir: dd })
@@ -3312,7 +4005,9 @@ impl Storage {
         match serde_json::from_str(&text) {
             Ok(v) => Ok(v),
             Err(e) => {
-                tracing::warn!(path = %path.display(), error = %e, "positions file is corrupt; starting empty (a backup is kept on next save)");
+                let backup = path.with_extension("json.broken");
+                let _ = std::fs::copy(&path, &backup);
+                tracing::warn!(path = %path.display(), backup = %backup.display(), error = %e, "positions file is damaged; starting empty, a copy was kept");
                 Ok(HashMap::new())
             }
         }
@@ -3324,7 +4019,7 @@ impl Storage {
         positions: &HashMap<String, Position>,
     ) -> AnyhowResult<()> {
         let text = serde_json::to_string_pretty(positions)?;
-        tokio::fs::write(self.positions_path(), text).await?;
+        write_atomic(&self.positions_path(), &text, true)?;
         Ok(())
     }
 
@@ -3345,7 +4040,7 @@ impl Storage {
     pub async fn save_cash(&self, _account: &str, cash: Decimal) -> AnyhowResult<()> {
         let v =
             serde_json::json!({ "cash": cash.to_string(), "updated_at": Utc::now().to_rfc3339() });
-        tokio::fs::write(self.cash_path(), serde_json::to_string_pretty(&v)?).await?;
+        write_atomic(&self.cash_path(), &serde_json::to_string_pretty(&v)?, true)?;
         Ok(())
     }
 
@@ -3376,11 +4071,53 @@ impl Storage {
         Ok(trades)
     }
 
+    fn orders_path(&self) -> PathBuf {
+        self.data_dir.join("orders.jsonl")
+    }
+
+    /// Remember an order that is about to be sent, before it is sent: when the
+    /// log cannot be written, the daily limit could not be enforced.
+    async fn log_order(&self, d: &Decision) -> AnyhowResult<()> {
+        use std::io::Write;
+        let line = serde_json::json!({
+            "at": Utc::now(), "decision": d.id, "symbol": d.symbol,
+            "action": d.action, "quantity": d.quantity,
+        });
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.orders_path())?;
+        writeln!(file, "{line}")?;
+        Ok(file.sync_all()?)
+    }
+
+    /// Orders sent since midnight UTC. An unreadable log is an error, so the
+    /// daily limit fails closed.
+    async fn orders_today(&self) -> AnyhowResult<usize> {
+        let text = match std::fs::read_to_string(self.orders_path()) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e).context("the order log cannot be read"),
+        };
+        let today = Utc::now().date_naive();
+        let mut count = 0;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let entry: serde_json::Value =
+                serde_json::from_str(line).context("the order log is damaged")?;
+            let at = entry["at"].as_str().and_then(parse_time);
+            // An entry without a readable time counts as today's.
+            if at.is_none_or(|t| t.date_naive() == today) {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     pub async fn store_run(&self, run_id: &str, report: &Report) -> AnyhowResult<()> {
         let dir = self.data_dir.join("runs");
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join(format!("run_{}.json", run_id));
-        tokio::fs::write(path, serde_json::to_string_pretty(report)?).await?;
+        write_atomic(&path, &serde_json::to_string_pretty(report)?, true)?;
         Ok(())
     }
 
@@ -3397,10 +4134,12 @@ impl Storage {
         // Newest by file modified time
         entries.sort_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
         entries.reverse();
-        entries.truncate(limit);
 
         let mut runs = Vec::new();
         for path in entries {
+            if runs.len() == limit {
+                break;
+            }
             if let Ok(text) = std::fs::read_to_string(&path) {
                 if let Ok(report) = serde_json::from_str::<Report>(&text) {
                     runs.push(StoredRun {
@@ -3455,6 +4194,17 @@ pub struct InvestEngine {
     pub risk_manager: Arc<RiskManager>,
     pub earnings_tracker: Arc<EarningsTracker>,
     pub broker_manager: Arc<BrokerManager>,
+    order_lock: tokio::sync::Mutex<()>,
+}
+
+/// Result of syncing one broker account; `cash` is in `currency`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncOutcome {
+    pub account: String,
+    pub positions: usize,
+    pub cash: Decimal,
+    pub currency: String,
+    pub error: Option<String>,
 }
 
 impl InvestEngine {
@@ -3485,6 +4235,7 @@ impl InvestEngine {
             risk_manager,
             earnings_tracker,
             broker_manager,
+            order_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -3498,22 +4249,7 @@ impl InvestEngine {
         let run_id = Uuid::new_v4().to_string();
         let started_at = Utc::now();
 
-        let mut portfolio_state = self.portfolio.refresh().await?;
-
-        // Continuity: measure today's change against the most recent stored run,
-        // so runs chain across today and yesterday instead of starting from zero.
-        if let Ok(runs) = self.storage.get_recent_runs(1).await {
-            if let Some(prev) = runs.first() {
-                if let Ok(prev_report) = serde_json::from_str::<Report>(&prev.report_json) {
-                    let prev_value = prev_report.portfolio_summary.total_value;
-                    if prev_value != Decimal::ZERO {
-                        portfolio_state.day_change = portfolio_state.total_value - prev_value;
-                        portfolio_state.day_change_pct =
-                            portfolio_state.day_change / prev_value * Decimal::from(100);
-                    }
-                }
-            }
-        }
+        let portfolio_state = self.portfolio.refresh().await?;
 
         let market_snapshot = self.market_data.fetch_snapshot(&portfolio_state).await?;
         let earnings_events = self
@@ -3570,7 +4306,7 @@ impl InvestEngine {
             positions_count: portfolio_state.positions.len(),
             last_update: portfolio_state.last_updated,
             market_data_fresh: market_snapshot.is_fresh(),
-            connectivity_ok: true,
+            connectivity_ok: !market_snapshot.indices.is_empty(),
             warnings: self.market_data.unavailable_fallbacks().to_vec(),
         })
     }
@@ -3598,58 +4334,168 @@ impl InvestEngine {
         excluded: &[String],
     ) -> AnyhowResult<PiePlan> {
         // Candidate universe: preferred symbols first, then liquid sector leaders.
+        if !RISK_PROFILES.contains(&risk_profile) {
+            anyhow::bail!(
+                "Unknown risk profile '{risk_profile}'. Use {}.",
+                RISK_PROFILES.join(", ")
+            );
+        }
+        let max_stocks = max_stocks.clamp(1, 50);
         let mut universe: Vec<String> = preferred.to_vec();
         for sym in default_universe(sectors) {
             if !universe.contains(&sym) {
                 universe.push(sym);
             }
         }
-        universe.retain(|s| !excluded.contains(s));
-        universe.truncate(max_stocks.max(3));
+        universe.retain(|s| !excluded.iter().any(|x| x.eq_ignore_ascii_case(s)));
 
         let scores = self.score_symbols(&universe).await;
         Ok(PiePlan::from_scores(risk_profile, scores, max_stocks))
     }
 
-    /// Pull positions and cash from one broker into the portfolio state and
-    /// persist them, so analysis runs see the synced account. With `replace`
-    /// set, existing positions and cash are overwritten; otherwise the broker
-    /// snapshot is merged in (used when syncing several brokers at once).
-    pub async fn sync_broker_into_portfolio(
-        &self,
-        name: &str,
-        replace: bool,
-    ) -> AnyhowResult<(usize, Decimal)> {
-        let positions = self.broker_manager.sync_broker(name).await?;
-        let account = match self.broker_manager.get_broker(name) {
-            Some(broker) => broker.get_account().await.ok(),
-            None => None,
+    /// Read positions and cash of one account (`Some(name)`) or of every enabled
+    /// account, and store them as the portfolio. Nothing is changed when no
+    /// account could be read. Returns one line per account.
+    pub async fn sync_accounts(&self, only: Option<&str>) -> AnyhowResult<Vec<SyncOutcome>> {
+        let mut names = match only {
+            Some(name) => vec![name.to_string()],
+            None => self.broker_manager.enabled_names(),
         };
+        names.sort();
+        if names.is_empty() {
+            anyhow::bail!("No broker account is switched on. Add one in the settings.");
+        }
+        let base = self.config.portfolio.base_currency.clone();
+        let mut outcomes = Vec::new();
+        let mut merged: HashMap<String, Position> = HashMap::new();
+        let mut cash = Decimal::ZERO;
+        for name in names {
+            let result = self.read_account(&name, &base).await;
+            outcomes.push(SyncOutcome {
+                account: name,
+                currency: base.clone(),
+                positions: result.as_ref().map_or(0, |(p, _)| p.len()),
+                cash: result.as_ref().map_or(Decimal::ZERO, |(_, c)| *c),
+                error: result.as_ref().err().map(|e| e.to_string()),
+            });
+            let Ok((positions, account_cash)) = result else {
+                continue;
+            };
+            cash += account_cash;
+            for new in positions {
+                match merged.get_mut(&new.symbol) {
+                    None => {
+                        merged.insert(new.symbol.clone(), new);
+                    }
+                    Some(have) => have.absorb(new),
+                }
+            }
+        }
+        if outcomes.iter().all(|o| o.error.is_some()) {
+            return Ok(outcomes);
+        }
 
         let mut st = self.portfolio.state.write().await;
-        if replace {
-            st.positions.clear();
-            st.cash = Decimal::ZERO;
+        // Details the broker does not report survive the sync.
+        for (symbol, new) in merged.iter_mut() {
+            if let Some(old) = st.positions.get(symbol) {
+                new.first_purchased = new.first_purchased.min(old.first_purchased);
+                new.sector = old.sector.clone();
+                new.industry = old.industry.clone();
+                new.tags = old.tags.clone();
+                new.notes = old.notes.clone();
+            }
         }
-        for (sym, bp) in &positions {
-            let mut pos = Position::new(sym.clone(), bp.quantity, bp.avg_cost, bp.currency.clone());
-            pos.update_price(bp.current_price);
-            st.positions.insert(sym.clone(), pos);
-        }
-        if let Some(acc) = &account {
-            st.cash += acc.cash;
-        }
+        st.positions = merged;
+        st.cash = cash;
         st.recalculate();
-        let account_id = st.account_id.clone();
-        let cash = st.cash;
         self.storage
-            .save_positions(&account_id, &st.positions)
+            .save_positions(&st.account_id, &st.positions)
             .await?;
-        self.storage.save_cash(&account_id, cash).await?;
-        Ok((positions.len(), cash))
+        self.storage.save_cash(&st.account_id, cash).await?;
+        Ok(outcomes)
+    }
+
+    /// Positions and cash of one account, converted to the portfolio currency.
+    async fn read_account(&self, name: &str, base: &str) -> AnyhowResult<(Vec<Position>, Decimal)> {
+        let positions = self.broker_manager.sync_broker(name).await?;
+        let account = match self.broker_manager.get_broker(name) {
+            Some(broker) => broker.get_account().await?,
+            None => anyhow::bail!("Account '{name}' is not usable"),
+        };
+        let cash_rate = self.market_data.fx_rate(&account.currency, base).await?;
+        let mut out = Vec::new();
+        for bp in positions.into_values() {
+            let to_base = self.market_data.fx_rate(&bp.account_currency, base).await?;
+            let mut pos = Position::new(bp.symbol, bp.quantity, bp.avg_cost, bp.currency);
+            pos.fx_rate = bp.fx_rate.unwrap_or(Decimal::ONE) * to_base;
+            pos.cost_basis = bp.cost_basis.map(|c| c * to_base);
+            if let Some(opened) = bp.opened_at {
+                pos.first_purchased = opened;
+            }
+            pos.update_price(bp.current_price);
+            out.push(pos);
+        }
+        Ok((out, account.cash * cash_rate))
+    }
+
+    /// Slovak tax estimate; amounts are converted to EUR first.
+    pub async fn tax_plan(&self, args: &tax::TaxArgs) -> AnyhowResult<tax::HarvestPlan> {
+        let state = self.portfolio.refresh().await?;
+        let rate = self
+            .market_data
+            .fx_rate(&state.base_currency, "EUR")
+            .await?;
+        let mut positions = state.positions;
+        for p in positions.values_mut() {
+            p.unrealized_pnl *= rate;
+            p.market_value *= rate;
+        }
+        Ok(tax::plan_harvest(&positions, args, Utc::now()))
+    }
+
+    /// Send one order to the default account.
+    ///
+    /// No command, tool or page calls this: the shipped programs only propose.
+    /// It exists so that any future caller has to pass every guard: paper
+    /// trading off, account not read-only, all pre-trade limits, and
+    /// `confirmed_symbol` typed by a person.
+    pub async fn submit_order(&self, d: &Decision, confirmed_symbol: &str) -> AnyhowResult<Order> {
+        if self.config.trading.paper_trading {
+            anyhow::bail!("Paper trading is on: no order was sent");
+        }
+        if confirmed_symbol != d.symbol {
+            anyhow::bail!("The order for {} was not confirmed", d.symbol);
+        }
+        // One at a time, so parallel calls cannot slip under the daily limit.
+        let _guard = self.order_lock.lock().await;
+        let check = self
+            .risk_manager
+            .check_pre_trade(&d.symbol, d.action, d.quantity, d.estimated_price)
+            .await?;
+        if !check.passed {
+            anyhow::bail!("Order refused: {}", check.warnings.join("; "));
+        }
+        self.storage.log_order(d).await?;
+        self.broker_manager.place_order(d).await
     }
 
     /// Recent news for symbols within the last `hours` hours.
+    /// Symbols whose news matter: the holdings plus the followed ones.
+    pub async fn news_symbols(&self) -> AnyhowResult<Vec<String>> {
+        let mut symbols: Vec<String> = self
+            .portfolio
+            .refresh()
+            .await?
+            .positions
+            .into_keys()
+            .chain(self.config.news.track_symbols.iter().cloned())
+            .collect();
+        symbols.sort();
+        symbols.dedup();
+        Ok(symbols)
+    }
+
     pub async fn get_news(&self, symbols: &[String], hours: u32) -> AnyhowResult<Vec<NewsItem>> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
@@ -3660,7 +4506,7 @@ impl InvestEngine {
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         for sym in symbols {
-            let url = format!("https://query1.finance.yahoo.com/v1/finance/search?q={}&newsCount=15&quotesCount=0", urlencoding::encode(sym));
+            let url = format!("https://query1.finance.yahoo.com/v1/finance/search?q={}&newsCount=15&quotesCount=0", urlencoding::encode(&yahoo_symbol(sym)));
             let Ok(resp) = client.get(&url).send().await else {
                 continue;
             };
@@ -3878,6 +4724,19 @@ pub struct AlertRule {
 }
 
 impl AlertRule {
+    /// A rule with the defaults from the settings.
+    pub fn from_config(symbol: &str, c: &EngineConfig) -> Self {
+        let trailing = pct(c.risk.trailing_stop_pct);
+        Self {
+            trailing_stop_pct: (trailing > Decimal::ZERO).then_some(trailing),
+            ..Self::with_defaults(
+                symbol,
+                pct(c.alerts.default_take_profit),
+                pct(c.alerts.default_stop_loss),
+            )
+        }
+    }
+
     pub fn with_defaults(symbol: &str, tp: Decimal, sl: Decimal) -> Self {
         Self {
             symbol: symbol.to_string(),
@@ -3923,30 +4782,34 @@ impl AlertStore {
         }
     }
 
-    pub async fn set(&self, rule: AlertRule) {
-        let mut rules = self.rules.write().await;
-        rules.insert(rule.symbol.clone(), rule);
-        match serde_json::to_string_pretty(&*rules) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&self.path, text) {
-                    tracing::warn!(path = %self.path.display(), error = %e, "alert rule was not persisted");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "alert rules could not be serialized"),
-        }
+    fn save(&self, rules: &HashMap<String, AlertRule>) -> AnyhowResult<()> {
+        write_atomic(&self.path, &serde_json::to_string_pretty(rules)?, true)
+            .with_context(|| format!("alerts could not be saved to {}", self.path.display()))
     }
 
-    pub async fn remove(&self, symbol: &str) -> bool {
+    pub async fn set(&self, rule: AlertRule) -> AnyhowResult<()> {
         let mut rules = self.rules.write().await;
-        let removed = rules.remove(symbol).is_some();
-        if let Ok(text) = serde_json::to_string_pretty(&*rules) {
-            let _ = std::fs::write(&self.path, text);
+        rules.retain(|symbol, _| !symbol.eq_ignore_ascii_case(&rule.symbol));
+        rules.insert(rule.symbol.clone(), rule);
+        self.save(&rules)
+    }
+
+    /// True when a rule for the symbol existed.
+    pub async fn remove(&self, symbol: &str) -> AnyhowResult<bool> {
+        let mut rules = self.rules.write().await;
+        let before = rules.len();
+        rules.retain(|name, _| !name.eq_ignore_ascii_case(symbol));
+        let removed = rules.len() != before;
+        if removed {
+            self.save(&rules)?;
         }
-        removed
+        Ok(removed)
     }
 
     pub async fn list(&self) -> Vec<AlertRule> {
-        self.rules.read().await.values().cloned().collect()
+        let mut rules: Vec<_> = self.rules.read().await.values().cloned().collect();
+        rules.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+        rules
     }
 
     /// Check every rule against current positions. Updates trailing-stop peaks.
@@ -3959,7 +4822,10 @@ impl AlertStore {
             if !rule.enabled {
                 continue;
             }
-            let Some(pos) = positions.get(&rule.symbol) else {
+            let Some(pos) = positions
+                .values()
+                .find(|p| p.symbol.eq_ignore_ascii_case(&rule.symbol))
+            else {
                 continue;
             };
             let pnl = pos.unrealized_pnl;
@@ -3979,7 +4845,7 @@ impl AlertStore {
                         price: pos.current_price,
                         market_value: pos.market_value,
                         message: format!(
-                            "{} hit take profit: P&L ${:+.2} >= ${:.2}",
+                            "{} hit take profit: P&L {:+.2} >= {:.2}",
                             rule.symbol, pnl, tp
                         ),
                         at: Utc::now(),
@@ -3997,7 +4863,7 @@ impl AlertStore {
                         price: pos.current_price,
                         market_value: pos.market_value,
                         message: format!(
-                            "{} hit stop loss: P&L ${:+.2} <= ${:.2}",
+                            "{} hit stop loss: P&L {:+.2} <= {:.2}",
                             rule.symbol, pnl, sl
                         ),
                         at: Utc::now(),
@@ -4021,7 +4887,7 @@ impl AlertStore {
                         price: pos.current_price,
                         market_value: pos.market_value,
                         message: format!(
-                            "{} trailing stop: gave back {:.1}% from peak ${:+.2}",
+                            "{} trailing stop: gave back {:.1}% from peak {:+.2}",
                             rule.symbol, pct_of_value, peak
                         ),
                         at: Utc::now(),
@@ -4031,8 +4897,8 @@ impl AlertStore {
         }
 
         if changed {
-            if let Ok(text) = serde_json::to_string_pretty(&*rules) {
-                let _ = std::fs::write(&self.path, text);
+            if let Err(e) = self.save(&rules) {
+                tracing::warn!(error = %e, "alert peaks were not saved");
             }
         }
 
@@ -4236,6 +5102,14 @@ mod tests {
         let mut st = PortfolioState::new("acct".into(), "USD".into());
         st.cash = dec!(10000);
         st.recalculate();
+        assert_eq!(
+            RiskManager::var(&st).0,
+            Decimal::ZERO,
+            "cash alone has no market risk"
+        );
+        st.positions
+            .insert("A".into(), sample_position("A", dec!(100), dec!(100)));
+        st.recalculate();
         let (v95, v99, es) = RiskManager::var(&st);
         assert!(v95 > Decimal::ZERO);
         assert!(v99 > v95);
@@ -4380,10 +5254,12 @@ mod tests {
 
         store
             .set(AlertRule::with_defaults("AAPL", dec!(500), dec!(-100)))
-            .await;
+            .await
+            .unwrap();
         store
             .set(AlertRule::with_defaults("MSFT", dec!(500), dec!(-100)))
-            .await;
+            .await
+            .unwrap();
 
         let mut positions = HashMap::new();
         let mut aapl = sample_position("AAPL", dec!(10), dec!(100));
@@ -4412,17 +5288,19 @@ mod tests {
 
         store
             .set(AlertRule::with_defaults("AAPL", dec!(500), dec!(-100)))
-            .await;
+            .await
+            .unwrap();
         store
             .set(AlertRule::with_defaults("MSFT", dec!(500), dec!(-100)))
-            .await;
+            .await
+            .unwrap();
 
         let mut listed: Vec<String> = store.list().await.into_iter().map(|r| r.symbol).collect();
         listed.sort();
         assert_eq!(listed, vec!["AAPL", "MSFT"]);
 
-        assert!(store.remove("AAPL").await);
-        assert!(!store.remove("AAPL").await);
+        assert!(store.remove("AAPL").await.unwrap());
+        assert!(!store.remove("AAPL").await.unwrap());
         assert_eq!(store.list().await.len(), 1);
 
         // Removal is persisted, not just in memory.
@@ -4930,5 +5808,303 @@ accounts:
         // disabled account has no client
         assert!(mgr.get_broker("Demo").is_none());
         assert!(mgr.get_broker("Live").is_some());
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        pairs.iter().map(|(k, v)| (k.into(), v.into())).collect()
+    }
+
+    #[test]
+    fn partial_file_keeps_defaults_and_environment_wins() {
+        let yaml = "portfolio:\n  base_currency: EUR\nsignals:\ntrading:\n  paper_trading: true\nunknown_section:\n  x: 1\n";
+        let cfg = EngineConfig::from_yaml(
+            yaml,
+            env(&[
+                ("INVEST__TRADING__PAPER_TRADING", "false"),
+                ("INVEST__RISK__MAX_DAILY_TRADES", "3"),
+                ("PATH", "ignored"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(cfg.portfolio.base_currency, "EUR");
+        assert_eq!(cfg.portfolio.max_positions, 30);
+        assert_eq!(cfg.signals.rsi_period, 14);
+        assert!(!cfg.trading.paper_trading);
+        assert_eq!(cfg.risk.max_daily_trades, 3);
+    }
+
+    #[test]
+    fn partial_broker_account_gets_safe_defaults() {
+        let yaml = "broker:\n  accounts:\n    - name: Mine\n      api_key: k\n";
+        let cfg = EngineConfig::from_yaml(yaml, []).unwrap();
+        assert_eq!(cfg.broker.accounts.len(), 1);
+        assert!(cfg.broker.accounts[0].readonly);
+        assert_eq!(cfg.broker.accounts[0].timeout_seconds, 30);
+        assert!(cfg.trading.paper_trading);
+    }
+
+    #[test]
+    fn a_broken_file_is_an_error_and_a_missing_one_is_not() {
+        let dir = std::env::temp_dir().join(format!("invest-cfg-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        assert!(EngineConfig::load_or_default(&path).is_ok());
+        std::fs::write(&path, "general: [unclosed").unwrap();
+        assert!(EngineConfig::load_or_default(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn example_config_is_valid_and_matches_the_defaults() {
+        let text = include_str!("../../../config.example.yaml");
+        let cfg = EngineConfig::from_yaml(text, []).unwrap();
+        cfg.validate().unwrap();
+        let shown: serde_json::Value = serde_yaml::from_str(text).unwrap();
+        let defaults = serde_json::to_value(EngineConfig::default()).unwrap();
+        for (section, values) in shown.as_object().unwrap() {
+            if matches!(section.as_str(), "broker" | "general" | "reporting") {
+                continue; // paths and sample accounts differ on purpose
+            }
+            for (key, value) in values.as_object().unwrap() {
+                let default = &defaults[section][key];
+                let same = match (value.as_f64(), default.as_f64()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => value == default,
+                };
+                assert!(
+                    same,
+                    "{section}.{key}: {value} in the example, {default} in the engine"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn validation_names_the_wrong_setting() {
+        let mut cfg = EngineConfig::default();
+        cfg.signals.rsi_period = 0;
+        let error = cfg.validate().unwrap_err().to_string();
+        assert!(error.contains("signals.rsi_period"), "{error}");
+        let mut cfg = EngineConfig::default();
+        cfg.signals.ma_short = 200;
+        assert!(cfg.validate().is_err());
+    }
+
+    /// An engine in a fresh temporary folder with one mock Trading 212 account.
+    async fn mock_engine(url: &str, change: impl FnOnce(&mut EngineConfig)) -> InvestEngine {
+        let dir = std::env::temp_dir().join(format!("invest-engine-{}", Uuid::new_v4()));
+        let mut cfg = EngineConfig::default();
+        cfg.use_data_dir(dir);
+        cfg.portfolio.base_currency = "EUR".into();
+        cfg.broker.default = "A".into();
+        cfg.broker.accounts = vec![BrokerAccount {
+            name: "A".into(),
+            api_key: Some("test-key".into()),
+            api_secret: Some("test-secret".into()),
+            base_url: url.into(),
+            readonly: false,
+            ..Default::default()
+        }];
+        change(&mut cfg);
+        InvestEngine::new(cfg).await.unwrap()
+    }
+
+    async fn mock_account(server: &MockServer, positions: serde_json::Value) {
+        Mock::given(method("GET"))
+            .and(path("/equity/account/summary"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "currency": "EUR", "id": 1, "totalValue": 1000.0,
+                "cash": { "availableToTrade": 900.0, "inPies": 60.0, "reservedForOrders": 40.0 }
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/equity/positions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(positions))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn sync_uses_account_currency_values_and_keeps_the_purchase_date() {
+        let server = MockServer::start().await;
+        let row = |ticker: &str, currency: &str, price: f64, avg: f64, value: f64, cost: f64| {
+            serde_json::json!({
+                "averagePricePaid": avg, "currentPrice": price, "quantity": 10.0,
+                "createdAt": "2024-03-01T10:00:00Z",
+                "instrument": { "currency": currency, "ticker": ticker },
+                "walletImpact": { "currency": "EUR", "currentValue": value, "totalCost": cost,
+                                  "unrealizedProfitLoss": value - cost }
+            })
+        };
+        mock_account(
+            &server,
+            serde_json::json!([
+                row("AAPL_US_EQ", "USD", 200.0, 150.0, 1800.0, 1500.0),
+                row("VODl_EQ", "GBX", 100.0, 80.0, 11.5, 9.0),
+            ]),
+        )
+        .await;
+        let engine = mock_engine(&server.uri(), |cfg| {
+            let mut twin = cfg.broker.accounts[0].clone();
+            twin.name = "B".into();
+            cfg.broker.accounts.push(twin);
+            let mut off = cfg.broker.accounts[0].clone();
+            off.name = "C".into();
+            off.kind = BrokerKind::Alpaca;
+            cfg.broker.accounts.push(off);
+        })
+        .await;
+
+        let outcomes = engine.sync_accounts(None).await.unwrap();
+        assert_eq!(outcomes.len(), 2, "accounts without a client are skipped");
+        assert!(outcomes.iter().all(|o| o.error.is_none()));
+        let st = engine.portfolio.state.read().await;
+        // Two accounts with the same holdings add up instead of overwriting.
+        let apple = &st.positions["AAPL"];
+        assert_eq!(apple.quantity, dec!(20));
+        assert_eq!(apple.avg_cost, dec!(150));
+        assert_eq!(apple.currency, "USD");
+        assert_eq!(apple.market_value.round_dp(6), dec!(3600));
+        assert_eq!(apple.unrealized_pnl.round_dp(6), dec!(600));
+        assert_eq!(apple.first_purchased.date_naive().to_string(), "2024-03-01");
+        let vod = &st.positions["VODl_EQ"];
+        assert_eq!(vod.currency, "GBP");
+        assert_eq!(vod.current_price, dec!(1));
+        assert_eq!(vod.market_value.round_dp(6), dec!(23));
+        assert_eq!(st.cash, dec!(2000));
+    }
+
+    #[tokio::test]
+    async fn failed_sync_changes_nothing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let engine = mock_engine(&server.uri(), |_| {}).await;
+        engine.portfolio.state.write().await.cash = dec!(5);
+        let outcomes = engine.sync_accounts(None).await.unwrap();
+        assert!(outcomes[0].error.as_deref().unwrap().contains("HTTP 401"));
+        assert_eq!(engine.portfolio.state.read().await.cash, dec!(5));
+    }
+
+    /// Cash, and an empty AAPL position so that no exchange rate is looked up.
+    async fn fund(engine: &InvestEngine) {
+        let mut st = engine.portfolio.state.write().await;
+        st.cash = dec!(1000);
+        let empty = Position::new("AAPL".into(), dec!(0), dec!(50), "EUR".into());
+        st.positions.insert("AAPL".into(), empty);
+    }
+
+    #[tokio::test]
+    async fn orders_need_every_guard_and_respect_the_daily_limit() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/equity/orders/market"))
+            .and(body_json(
+                serde_json::json!({ "ticker": "AAPL_US_EQ", "quantity": 1.0 }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "id": 7 })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let order = Decision::new(
+            "AAPL".into(),
+            TradeAction::Buy,
+            dec!(1),
+            dec!(50),
+            "test".into(),
+            5,
+        );
+        let refused = |engine: InvestEngine, confirm: &'static str| {
+            let order = order.clone();
+            async move {
+                fund(&engine).await;
+                engine
+                    .submit_order(&order, confirm)
+                    .await
+                    .unwrap_err()
+                    .to_string()
+            }
+        };
+
+        let paper = mock_engine(&server.uri(), |_| {}).await;
+        assert!(refused(paper, "AAPL").await.contains("Paper trading"));
+        let live = |cfg: &mut EngineConfig| cfg.trading.paper_trading = false;
+        let engine = mock_engine(&server.uri(), live).await;
+        assert!(refused(engine, "").await.contains("not confirmed"));
+        let engine = mock_engine(&server.uri(), |cfg| {
+            live(cfg);
+            cfg.broker.accounts[0].readonly = true;
+        })
+        .await;
+        assert!(refused(engine, "AAPL").await.contains("read-only"));
+        let engine = mock_engine(&server.uri(), |cfg| {
+            live(cfg);
+            cfg.risk.max_position_pct = 1.0;
+        })
+        .await;
+        assert!(refused(engine, "AAPL").await.contains("limit 1.0%"));
+
+        // Everything allows it: exactly one order goes to the mock server.
+        let engine = mock_engine(&server.uri(), |cfg| {
+            live(cfg);
+            cfg.risk.max_daily_trades = 1;
+        })
+        .await;
+        fund(&engine).await;
+        assert_eq!(engine.submit_order(&order, "AAPL").await.unwrap().id, "7");
+        assert!(refused(engine, "AAPL")
+            .await
+            .contains("Daily trade limit reached (1 of 1)"));
+    }
+
+    #[test]
+    fn daily_loss_limit_and_cash_reserve_are_applied() {
+        let cfg = EngineConfig::default();
+        let mut p = PortfolioState::new("t".into(), "EUR".into());
+        p.cash = dec!(1000);
+        p.recalculate();
+        assert_eq!(spendable_cash(&p, &cfg), dec!(950));
+        assert!(!daily_loss_reached(&p, &cfg));
+        p.day_change_pct = dec!(-2);
+        assert!(daily_loss_reached(&p, &cfg));
+    }
+
+    #[test]
+    fn a_demo_account_never_uses_the_live_server() {
+        let mut cfg = t212_config(T212_LIVE.into());
+        assert_eq!(Trading212Broker::new(&cfg).unwrap().cfg.base_url, T212_DEMO);
+        cfg.demo = false;
+        assert_eq!(Trading212Broker::new(&cfg).unwrap().cfg.base_url, T212_LIVE);
+    }
+
+    #[test]
+    fn symbols_translate_between_broker_and_price_source() {
+        assert_eq!(t212_ticker("AAPL"), "AAPL_US_EQ");
+        assert_eq!(t212_ticker("BRK-B"), "BRK_B_US_EQ");
+        assert_eq!(t212_ticker("SAPd_EQ"), "SAPd_EQ");
+        assert_eq!(yahoo_symbol("SAPd_EQ"), "SAP.DE");
+        assert_eq!(yahoo_symbol("VUSAl_EQ"), "VUSA.L");
+        assert_eq!(yahoo_symbol("AAPL"), "AAPL");
+        assert_eq!(yahoo_symbol("BRK-B"), "BRK-B");
+    }
+
+    #[tokio::test]
+    async fn rsi_of_a_stock_that_only_rises_is_100() {
+        let cfg = Arc::new(EngineConfig::default());
+        let market = Arc::new(MarketDataProvider::new(cfg.clone()).await.unwrap());
+        let generator = TechnicalGen::new(Arc::new(cfg.signals.clone()), market);
+        let closes: Vec<Decimal> = (1..40).map(Decimal::from).collect();
+        let rsi = generator.rsi(&closes, 14).unwrap();
+        assert_eq!(rsi.last(), Some(&dec!(100)));
+    }
+
+    #[test]
+    fn money_shows_the_currency() {
+        assert_eq!(money(dec!(-3), "EUR"), "-€3.00");
+        assert_eq!(money_signed(dec!(3), "USD"), "+$3.00");
+        assert_eq!(money(dec!(3), "CZK"), "3.00 CZK");
     }
 }

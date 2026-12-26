@@ -27,6 +27,12 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+      - name: Plugin worker with the real engine
+        env:
+          INVEST_TEST_ENGINE: target/debug
+        run: |
+          cargo build -p invest-mcp
+          node --test tests/js/worker.test.cjs
 
   js:
     name: plugin (syntax + unit tests)
@@ -41,6 +47,7 @@ jobs:
           node --check cindy-plugin/main.js
           node --check cindy-plugin/settings-ui.js
           node --check cindy-plugin/node/worker.cjs
+          for file in app i18n settings; do node --check crates/invest-webui/assets/$file.js; done
       - name: Install test deps
         run: npm install --no-audit --no-fund
       - name: Unit tests

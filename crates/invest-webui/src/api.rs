@@ -1,7 +1,6 @@
 //! JSON API behind the WebUI.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use axum::{
     extract::{Path as UrlPath, Query, State},
@@ -11,16 +10,14 @@ use axum::{
     Json, Router,
 };
 use chrono::Utc;
-use invest_core::{AlertRule, EngineConfig};
+use invest_core::{write_atomic, AlertRule, InvestEngine};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::state::{mask_secrets, unmask_secrets, AppState};
-
-/// GitHub repository this app is developed in.
-const GITHUB_URL: &str = "https://github.com/DracieVajko/invest-harness-plugins";
-const RELEASES_URL: &str = "https://github.com/DracieVajko/invest-harness-plugins/releases";
+use crate::state::AppState;
+use crate::update;
+use invest_core::settings;
 
 /// One API failure rendered as `{"error": "..."}`.
 pub struct ApiError(StatusCode, String);
@@ -56,7 +53,6 @@ pub fn router(_state: AppState) -> Router<AppState> {
         .route("/market", get(market))
         .route("/signals", get(signals))
         .route("/risk", get(risk))
-        .route("/earnings", get(earnings))
         .route("/news", get(news))
         .route("/alerts", get(alerts_list).post(alerts_set))
         .route("/alerts/{symbol}", delete(alerts_remove))
@@ -80,13 +76,8 @@ async fn meta() -> ApiResult {
         "name": "Invest WebUI",
         "version": env!("CARGO_PKG_VERSION"),
         "engine": "invest-core",
-        "github": GITHUB_URL,
-        "releases": RELEASES_URL,
-        "support": {
-            "github": GITHUB_URL,
-            "author": "https://github.com/DracieVajko",
-            "how": "Star, share or open an issue on GitHub; funding links are published in the PC app repository."
-        }
+        "github": update::REPOSITORY_URL,
+        "releases": update::releases_page(),
     }))
 }
 
@@ -94,70 +85,26 @@ async fn health() -> ApiResult {
     ok(json!({ "ok": true, "time": Utc::now() }))
 }
 
-/// Compare the local version with the latest GitHub release (best effort).
+/// Compare the local version with the latest GitHub release.
 async fn update_check() -> ApiResult {
-    let current = env!("CARGO_PKG_VERSION");
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent(format!("invest-webui/{current}"))
-        .build()
-    {
-        Ok(client) => client,
-        Err(e) => {
-            return ok(json!({ "checked": false, "current": current, "error": e.to_string() }))
-        }
-    };
-    let url = format!(
-        "https://api.github.com/repos/{}/releases/latest",
-        GITHUB_URL.trim_start_matches("https://github.com/")
-    );
-    match client.get(url).send().await {
-        Ok(resp) if resp.status().is_success() => {
-            let body: Value = resp.json().await.unwrap_or_default();
-            let latest = body
-                .get("tag_name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim_start_matches('v')
-                .to_string();
-            let available = !latest.is_empty() && latest != current;
-            ok(json!({
-                "checked": true,
-                "current": current,
-                "latest": latest,
-                "update_available": available,
-                "url": body.get("html_url").and_then(|v| v.as_str()).unwrap_or(RELEASES_URL),
-                "notes": body.get("body").and_then(|v| v.as_str()).unwrap_or(""),
-                "how": "Replace the binary (or reinstall the Cindy plugin), then restart the WebUI."
-            }))
-        }
-        Ok(resp) if resp.status() == StatusCode::NOT_FOUND => ok(json!({
-            "checked": true, "current": current, "latest": Value::Null,
-            "update_available": false,
-            "note": "No GitHub releases published yet.",
-            "url": RELEASES_URL
-        })),
-        Ok(resp) => ok(json!({
-            "checked": false, "current": current,
-            "error": format!("GitHub returned HTTP {}", resp.status()),
-            "url": RELEASES_URL
-        })),
-        Err(e) => ok(json!({
-            "checked": false, "current": current,
-            "error": format!("Update check failed: {e}"),
-            "url": RELEASES_URL
-        })),
-    }
+    ok(update::check().await)
 }
 
 /* -------------------------------------------------------------- overview --- */
 
 async fn overview(State(state): State<AppState>) -> ApiResult {
-    let health = state.engine.health_check().await.map_err(engine_err)?;
-    let portfolio = state.engine.portfolio.refresh().await.map_err(engine_err)?;
-    let alerts = state.engine.alert_store().list().await;
+    let health = state.engine().health_check().await.map_err(engine_err)?;
+    let portfolio = state
+        .engine()
+        .portfolio
+        .refresh()
+        .await
+        .map_err(engine_err)?;
+    let store = state.engine().alert_store();
+    let hits = store.check(&portfolio.positions).await;
+    let alerts = store.list().await;
     let runs = state
-        .engine
+        .engine()
         .storage
         .get_recent_runs(10)
         .await
@@ -171,6 +118,7 @@ async fn overview(State(state): State<AppState>) -> ApiResult {
                 "at": report.get("generated_at"),
                 "total_value": report.pointer("/portfolio_summary/total_value"),
                 "risk_score": report.pointer("/risk_assessment/portfolio_risk_score"),
+                "currency": report.pointer("/portfolio_summary/base_currency"),
             }))
         })
         .collect();
@@ -190,20 +138,38 @@ async fn overview(State(state): State<AppState>) -> ApiResult {
         "health": health,
         "portfolio": portfolio,
         "alerts": alerts,
+        "alert_hits": hits,
+        "defaults": {
+            "take_profit": state.engine().config.alerts.default_take_profit,
+            "stop_loss": state.engine().config.alerts.default_stop_loss,
+            "trailing_stop_pct": state.engine().config.risk.trailing_stop_pct,
+        },
+        "paper_trading": state.engine().config.trading.paper_trading,
         "runs": run_list,
         "schedule": schedule,
-        "brokers": state.engine.broker_manager.names(),
+        "brokers": state.engine().broker_manager.names(),
+        "usable_brokers": state.engine().broker_manager.enabled_names(),
     }))
 }
 
 async fn portfolio(State(state): State<AppState>) -> ApiResult {
-    ok(state.engine.portfolio.refresh().await.map_err(engine_err)?)
+    ok(state
+        .engine()
+        .portfolio
+        .refresh()
+        .await
+        .map_err(engine_err)?)
 }
 
 async fn market(State(state): State<AppState>) -> ApiResult {
-    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
+    let p = state
+        .engine()
+        .portfolio
+        .refresh()
+        .await
+        .map_err(engine_err)?;
     ok(state
-        .engine
+        .engine()
         .market_data
         .fetch_snapshot(&p)
         .await
@@ -211,15 +177,20 @@ async fn market(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn signals(State(state): State<AppState>) -> ApiResult {
-    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
+    let p = state
+        .engine()
+        .portfolio
+        .refresh()
+        .await
+        .map_err(engine_err)?;
     let m = state
-        .engine
+        .engine()
         .market_data
         .fetch_snapshot(&p)
         .await
         .map_err(engine_err)?;
     ok(state
-        .engine
+        .engine()
         .signal_engine
         .generate(&p, &m)
         .await
@@ -227,38 +198,28 @@ async fn signals(State(state): State<AppState>) -> ApiResult {
 }
 
 async fn risk(State(state): State<AppState>) -> ApiResult {
-    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
+    let p = state
+        .engine()
+        .portfolio
+        .refresh()
+        .await
+        .map_err(engine_err)?;
     let m = state
-        .engine
+        .engine()
         .market_data
         .fetch_snapshot(&p)
         .await
         .map_err(engine_err)?;
     let sigs = state
-        .engine
+        .engine()
         .signal_engine
         .generate(&p, &m)
         .await
         .map_err(engine_err)?;
     ok(state
-        .engine
+        .engine()
         .risk_manager
         .assess(&p, &sigs)
-        .await
-        .map_err(engine_err)?)
-}
-
-#[derive(Deserialize)]
-struct DaysQuery {
-    days: Option<u32>,
-}
-
-async fn earnings(State(state): State<AppState>, Query(q): Query<DaysQuery>) -> ApiResult {
-    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
-    ok(state
-        .engine
-        .earnings_tracker
-        .check_upcoming(&p, q.days.unwrap_or(7))
         .await
         .map_err(engine_err)?)
 }
@@ -276,14 +237,15 @@ async fn news(State(state): State<AppState>, Query(q): Query<NewsQuery>) -> ApiR
             .map(|s| s.trim().to_uppercase())
             .filter(|s| !s.is_empty())
             .collect(),
-        None => {
-            let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
-            p.positions.keys().cloned().collect()
-        }
+        None => state.engine().news_symbols().await.map_err(engine_err)?,
     };
+    let hours = q
+        .hours
+        .unwrap_or(state.engine().config.news.lookahead_hours)
+        .clamp(1, 720);
     ok(state
-        .engine
-        .get_news(&symbols, q.hours.unwrap_or(28))
+        .engine()
+        .get_news(&symbols, hours)
         .await
         .map_err(engine_err)?)
 }
@@ -291,7 +253,7 @@ async fn news(State(state): State<AppState>, Query(q): Query<NewsQuery>) -> ApiR
 /* ----------------------------------------------------------------- alerts --- */
 
 async fn alerts_list(State(state): State<AppState>) -> ApiResult {
-    ok(state.engine.alert_store().list().await)
+    ok(state.engine().alert_store().list().await)
 }
 
 #[derive(Deserialize)]
@@ -305,20 +267,34 @@ struct AlertBody {
 }
 
 async fn alerts_set(State(state): State<AppState>, Json(body): Json<AlertBody>) -> ApiResult {
-    let symbol = body.symbol.trim().to_uppercase();
-    if symbol.is_empty() {
-        return Err(bad_request("symbol is required"));
+    let typed = body.symbol.trim();
+    if typed.is_empty() || typed.len() > 32 || typed.chars().any(char::is_whitespace) {
+        return Err(bad_request("symbol is required, for example AAPL"));
     }
+    // Trading 212 tickers such as SAPd_EQ depend on upper and lower case.
+    let symbol = if typed.ends_with("_EQ") {
+        typed.to_string()
+    } else {
+        typed.to_uppercase()
+    };
+    let amount = |v: Option<f64>| v.and_then(|v| Decimal::try_from(v).ok());
     let rule = AlertRule {
         symbol: symbol.clone(),
-        take_profit: body.take_profit.and_then(Decimal::from_f64_retain),
-        stop_loss: body.stop_loss.and_then(Decimal::from_f64_retain),
-        trailing_stop_pct: body.trailing_stop_pct.and_then(Decimal::from_f64_retain),
+        take_profit: amount(body.take_profit),
+        stop_loss: amount(body.stop_loss),
+        trailing_stop_pct: amount(body.trailing_stop_pct).filter(|v| *v > Decimal::ZERO),
         enabled: body.enabled.unwrap_or(true),
         peak_pnl: None,
         note: body.note,
     };
-    state.engine.alert_store().set(rule).await;
+    if rule.take_profit.is_none() && rule.stop_loss.is_none() && rule.trailing_stop_pct.is_none() {
+        return Err(bad_request("set at least one limit"));
+    }
+    if rule.stop_loss.is_some_and(|v| v > Decimal::ZERO) {
+        return Err(bad_request("stop_loss is a loss, so it must be negative"));
+    }
+    let engine = state.engine();
+    engine.alert_store().set(rule).await.map_err(engine_err)?;
     ok(json!({ "ok": true, "symbol": symbol }))
 }
 
@@ -326,7 +302,12 @@ async fn alerts_remove(
     State(state): State<AppState>,
     UrlPath(symbol): UrlPath<String>,
 ) -> ApiResult {
-    let removed = state.engine.alert_store().remove(&symbol).await;
+    let engine = state.engine();
+    let removed = engine
+        .alert_store()
+        .remove(&symbol)
+        .await
+        .map_err(engine_err)?;
     ok(json!({ "ok": removed, "symbol": symbol }))
 }
 
@@ -339,7 +320,7 @@ struct LimitQuery {
 
 async fn reports(State(state): State<AppState>, Query(q): Query<LimitQuery>) -> ApiResult {
     let runs = state
-        .engine
+        .engine()
         .storage
         .get_recent_runs(q.limit.unwrap_or(10).clamp(1, 200))
         .await
@@ -353,6 +334,7 @@ async fn reports(State(state): State<AppState>, Query(q): Query<LimitQuery>) -> 
                 "generated_at": report.get("generated_at"),
                 "total_value": report.pointer("/portfolio_summary/total_value"),
                 "risk_score": report.pointer("/risk_assessment/portfolio_risk_score"),
+                "currency": report.pointer("/portfolio_summary/base_currency"),
                 "positions": report.pointer("/portfolio_summary/positions_count"),
             })
         })
@@ -362,7 +344,7 @@ async fn reports(State(state): State<AppState>, Query(q): Query<LimitQuery>) -> 
 
 async fn report(State(state): State<AppState>, UrlPath(id): UrlPath<String>) -> ApiResult {
     let runs = state
-        .engine
+        .engine()
         .storage
         .get_recent_runs(200)
         .await
@@ -410,8 +392,7 @@ async fn tax_harvest(State(state): State<AppState>, Query(q): Query<TaxQuery>) -
         year: q.year,
         as_of: q.as_of,
     };
-    let p = state.engine.portfolio.refresh().await.map_err(engine_err)?;
-    let plan = invest_core::tax::plan_harvest(&p.positions, &args, Utc::now());
+    let plan = state.engine().tax_plan(&args).await.map_err(engine_err)?;
     let markdown = invest_core::tax::render_markdown(&plan);
     ok(json!({ "plan": plan, "markdown": markdown }))
 }
@@ -419,7 +400,7 @@ async fn tax_harvest(State(state): State<AppState>, Query(q): Query<TaxQuery>) -
 /* ---------------------------------------------------------------- brokers --- */
 
 async fn brokers(State(state): State<AppState>) -> ApiResult {
-    ok(json!({ "brokers": state.engine.broker_manager.names() }))
+    ok(json!({ "brokers": state.engine().broker_manager.names() }))
 }
 
 #[derive(Deserialize)]
@@ -428,91 +409,77 @@ struct SyncBody {
 }
 
 async fn sync(State(state): State<AppState>, Json(body): Json<SyncBody>) -> ApiResult {
-    let names = state.engine.broker_manager.names();
-    let targets: Vec<String> = match body.broker.as_deref() {
-        Some("all") | None => names,
-        Some(name) => vec![name.to_string()],
-    };
-    let mut results = Vec::new();
-    for name in targets {
-        match state.engine.sync_broker_into_portfolio(&name, true).await {
-            Ok((count, cash)) => {
-                results.push(json!({ "broker": name, "positions": count, "cash": cash }))
-            }
-            Err(e) => results.push(json!({ "broker": name, "error": e.to_string() })),
-        }
-    }
-    ok(json!({ "results": results }))
+    let only = body.broker.as_deref().filter(|name| *name != "all");
+    let results = state.engine().sync_accounts(only).await;
+    ok(json!({ "results": results.map_err(|e| bad_request(e.to_string()))? }))
 }
 
 /* ---------------------------------------------------------------- analyze --- */
 
 async fn analyze(State(state): State<AppState>) -> ApiResult {
-    let result = state
-        .engine
-        .run_analysis_with(true)
-        .await
-        .map_err(engine_err)?;
-    let markdown = invest_core::ReportGenerator::render_markdown(&result.report);
-    ok(json!({ "run_id": result.run_id, "report": result.report, "markdown": markdown }))
+    match crate::run_analysis(&state).await {
+        None => Err(ApiError(
+            StatusCode::CONFLICT,
+            "an analysis is already running".into(),
+        )),
+        Some(result) => {
+            let result = result.map_err(engine_err)?;
+            ok(json!({ "run_id": result.run_id, "report": result.report }))
+        }
+    }
 }
 
 /* ----------------------------------------------------------------- config --- */
 
+/// Names of settings that an environment variable overrides.
+fn environment_overrides() -> Vec<String> {
+    let mut names: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter_map(|name| name.strip_prefix("INVEST__").map(str::to_lowercase))
+        .map(|name| name.replace("__", "."))
+        .collect();
+    names.sort();
+    names
+}
+
 async fn config(State(state): State<AppState>) -> ApiResult {
-    let mut value = serde_json::to_value(&*state.engine.config).map_err(engine_err)?;
-    mask_secrets(&mut value);
-    let schedule = state.ui.lock().await.schedule.clone();
-    ok(json!({ "config": value, "schedule": schedule, "path": state.config_path }))
+    let mut answer =
+        settings::read(&state.config_path).map_err(|e| bad_request(format!("{e:#}")))?;
+    answer["environment"] = environment_overrides().into();
+    ok(answer)
 }
 
-async fn config_save(State(state): State<AppState>, Json(incoming): Json<Value>) -> ApiResult {
-    let existing = serde_json::to_value(&*state.engine.config).map_err(engine_err)?;
-    let mut merged = incoming
-        .get("config")
-        .cloned()
-        .unwrap_or_else(|| incoming.clone());
-    unmask_secrets(&mut merged, &existing);
-
-    let cfg: EngineConfig =
-        serde_json::from_value(merged).map_err(|e| bad_request(format!("invalid config: {e}")))?;
-    cfg.validate().map_err(|e| bad_request(e.to_string()))?;
-    let yaml = serde_yaml::to_string(&cfg).map_err(engine_err)?;
-    write_private(&state.config_path, &yaml).map_err(engine_err)?;
-
-    let mut shown = serde_json::to_value(&cfg).map_err(engine_err)?;
-    mask_secrets(&mut shown);
-    ok(json!({
-        "ok": true,
-        "config": shown,
-        "path": state.config_path,
-        "restart_required": true,
-        "note": "Saved. Broker, market-data and risk settings apply after the plugin/WebUI restarts; the schedule applies immediately."
-    }))
+#[derive(Deserialize)]
+struct ConfigBody {
+    /// Only the settings that changed.
+    config: Value,
+    /// Must be true to switch paper trading off or let an account send orders.
+    #[serde(default)]
+    confirm_live: bool,
 }
 
-/// Write a file only the current user can read (the config may hold API keys).
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+async fn config_save(State(state): State<AppState>, Json(body): Json<ConfigBody>) -> ApiResult {
+    let _guard = state.saving.lock().await;
+    let bad = |e: anyhow::Error| bad_request(format!("{e:#}"));
+    let ready =
+        settings::prepare(&state.config_path, body.config, body.confirm_live).map_err(|e| {
+            match e.downcast_ref::<settings::NeedsConfirmation>() {
+                Some(reason) => ApiError(StatusCode::CONFLICT, reason.to_string()),
+                None => bad(e),
+            }
+        })?;
+
+    // Start an engine with the new settings first: a file it cannot use is
+    // never written.
+    let mut config = ready.config;
+    if let Some(dir) = &state.data_dir {
+        config.use_data_dir(dir.clone());
     }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(text.as_bytes())?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, text)?;
-    }
-    Ok(())
+    let engine = InvestEngine::new(config).await.map_err(bad)?;
+    write_atomic(&state.config_path, &ready.yaml, true).map_err(engine_err)?;
+    state.replace_engine(engine);
+
+    ok(json!({ "ok": true, "config": ready.shown, "path": state.config_path }))
 }
 
 /* --------------------------------------------------------------- schedule --- */
@@ -533,24 +500,13 @@ async fn schedule_save(
     State(state): State<AppState>,
     Json(incoming): Json<crate::state::ScheduleSettings>,
 ) -> ApiResult {
-    let data_dir = state.engine.config.general.data_dir.clone();
+    let data_dir = state.engine().config.general.data_dir.clone();
     let snapshot = {
         let mut ui = state.ui.lock().await;
-        let mut next = incoming;
-        next.interval_minutes = next.interval_minutes.clamp(1, 1440);
-        let run_now = next.enabled && next.run_on_start;
-        ui.schedule = next.clone();
-        ui.next_run_at = if next.enabled {
-            let at = Utc::now()
-                + chrono::Duration::minutes(if run_now {
-                    0
-                } else {
-                    next.interval_minutes as i64
-                });
-            Some(at)
-        } else {
-            None
-        };
+        ui.schedule = incoming;
+        ui.schedule.interval_minutes = ui.schedule.interval_minutes.clamp(1, 1440);
+        let run_now = ui.schedule.run_on_start;
+        ui.next_run_at = ui.plan_next(Utc::now(), run_now);
         ui.persist(&data_dir);
         json!({
             "schedule": ui.schedule,
@@ -582,9 +538,9 @@ fn read_training(path: &Path) -> Vec<Value> {
 }
 
 async fn training_stats(State(state): State<AppState>) -> ApiResult {
-    let data_dir = &state.engine.config.general.data_dir;
+    let data_dir = &state.engine().config.general.data_dir.clone();
     let runs = state
-        .engine
+        .engine()
         .storage
         .get_recent_runs(200)
         .await
@@ -595,15 +551,14 @@ async fn training_stats(State(state): State<AppState>) -> ApiResult {
         "merged_records": merged.len(),
         "export_url": "/api/training/export",
         "merge_endpoint": "POST /api/training/merge",
-        "pack_repository": "https://github.com/DracieVajko/portfolio-training-pack",
         "path": training_path(data_dir),
     }))
 }
 
 async fn training_export(State(state): State<AppState>) -> ApiResult {
-    let data_dir = &state.engine.config.general.data_dir;
+    let data_dir = &state.engine().config.general.data_dir.clone();
     let runs = state
-        .engine
+        .engine()
         .storage
         .get_recent_runs(200)
         .await
@@ -651,7 +606,7 @@ struct MergeBody {
 }
 
 async fn training_merge(State(state): State<AppState>, Json(body): Json<MergeBody>) -> ApiResult {
-    let path = training_path(&state.engine.config.general.data_dir);
+    let path = training_path(&state.engine().config.general.data_dir);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(engine_err)?;
     }
@@ -686,6 +641,44 @@ async fn training_merge(State(state): State<AppState>, Json(body): Json<MergeBod
     } else {
         lines.join("\n") + "\n"
     };
-    write_private(&path, &text).map_err(engine_err)?;
+    write_atomic(&path, &text, true).map_err(engine_err)?;
     ok(json!({ "ok": true, "added": added, "skipped": skipped, "total": lines.len() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use invest_core::EngineConfig;
+
+    /// Every setting on the settings page must exist in the engine, otherwise
+    /// the page would offer something that does nothing.
+    #[test]
+    fn settings_page_offers_only_engine_settings() {
+        let defaults = serde_json::to_value(EngineConfig::default()).unwrap();
+        let page = include_str!("../assets/settings.js");
+        let mut count = 0;
+        for part in page.split("path: '").skip(1) {
+            let path = part.split('\'').next().unwrap();
+            let pointer = format!("/{}", path.replace('.', "/"));
+            assert!(
+                defaults.pointer(&pointer).is_some(),
+                "unknown setting {path}"
+            );
+            count += 1;
+        }
+        assert!(count > 20, "found only {count} settings");
+
+        // The same for the settings page of the Cindy plugin.
+        let page = include_str!("../../../cindy-plugin/settings-ui.js");
+        let fields = page.split("const FIELDS = {").nth(1).unwrap();
+        let fields = fields.split("};").next().unwrap();
+        let paths: Vec<_> = fields.split('\'').skip(1).step_by(2).collect();
+        assert!(paths.len() > 20, "found only {} settings", paths.len());
+        for path in paths {
+            let pointer = format!("/{}", path.replace('.', "/"));
+            assert!(
+                defaults.pointer(&pointer).is_some(),
+                "unknown setting {path}"
+            );
+        }
+    }
 }

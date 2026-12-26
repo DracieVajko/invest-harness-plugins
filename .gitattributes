@@ -1,0 +1,4 @@
+# Text files keep LF, also on Windows.
+* text=auto eol=lf
+*.png binary
+*.ico binary

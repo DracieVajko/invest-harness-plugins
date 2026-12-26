@@ -1,48 +1,13 @@
-// Regression tests for the worker's YAML subset used to read/write config.yaml.
+// Tests for the plugin worker (cindy-plugin/node/worker.cjs).
 // Run: node --test tests/js/
+// The last test needs the real engine: cargo build -p invest-mcp
 process.env.INVEST_WORKER_NO_AUTOSTART = '1';
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { parseYaml, dumpYaml, takeLines } = require('../../cindy-plugin/node/worker.cjs');
-
-const SAMPLE = {
-  general: { data_dir: 'C:\\Users\\me\\AppData\\Roaming\\invest-connector', log_level: 'INFO' },
-  reporting: { run_schedule: '0 6,12,18 * * *', empty_schedule: '', formats: ['markdown', 'json'], none: [] },
-  news: { track_symbols: [], enabled_yahoo: true, lookahead_hours: 48 },
-  risk: { max_correlation: 0.7, max_position_pct: 10 },
-  broker: { trading212: { api_key: null, api_secret: 'abc def', demo: true } },
-};
-
-test('config values round-trip through dumpYaml and parseYaml', () => {
-  assert.deepStrictEqual(parseYaml(dumpYaml(SAMPLE)), SAMPLE);
-});
-
-test('empty strings and empty arrays stay distinct from empty objects', () => {
-  const parsed = parseYaml(dumpYaml({ a: '', b: [], c: {} }));
-  assert.strictEqual(parsed.a, '');
-  assert.deepStrictEqual(parsed.b, []);
-  assert.deepStrictEqual(parsed.c, {});
-});
-
-test('strings that look like numbers or YAML syntax stay strings', () => {
-  const round = parseYaml(dumpYaml({ id: '12345', schedule: '0 6 * * *', note: 'true' }));
-  assert.strictEqual(round.id, '12345');
-  assert.strictEqual(round.schedule, '0 6 * * *');
-  assert.strictEqual(round.note, 'true');
-});
-
-test('nested object followed by sibling key parses at the right level', () => {
-  const parsed = parseYaml(['root:', '  child:', '    value: 1', '  other: 2', 'sibling: 3'].join('\n'));
-  assert.deepStrictEqual(parsed, { root: { child: { value: 1 }, other: 2 }, sibling: 3 });
-});
-
-test('config keys never touch Object.prototype', () => {
-  const parsed = parseYaml(['__proto__:', '  polluted: true', 'safe: 1'].join('\n'));
-  assert.strictEqual(({}).polluted, undefined);
-  assert.strictEqual(Object.prototype.polluted, undefined);
-  assert.strictEqual(parsed.safe, 1);
-  assert.strictEqual(Object.prototype.hasOwnProperty.call(parsed, '__proto__'), false);
-});
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { InvestWorker, takeLines } = require('../../cindy-plugin/node/worker.cjs');
 
 test('engine replies split across chunks are reassembled into whole lines', () => {
   let buffer = '';
@@ -65,4 +30,64 @@ test('a trailing partial line stays buffered until its newline arrives', () => {
   const second = takeLines(first.buffer, '\n');
   assert.deepStrictEqual(second.lines, ['{"id":8}']);
   assert.strictEqual(second.buffer, '');
+});
+
+test('a missing engine is reported, a planted one in the current folder is not started', async () => {
+  const name = process.platform === 'win32' ? 'invest-mcp.exe' : 'invest-mcp';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'invest-worker-'));
+  const cwd = process.cwd();
+  fs.writeFileSync(path.join(dir, name), 'planted');
+  process.chdir(dir);
+  try {
+    let used = '';
+    try { used = new InvestWorker().getEnginePath(); } catch (e) { assert.match(e.message, /missing from the plugin/); }
+    assert.notStrictEqual(path.dirname(used), fs.realpathSync(dir));
+  } finally {
+    process.chdir(cwd);
+    fs.rmSync(dir, { recursive: true });
+  }
+});
+
+// CI sets INVEST_TEST_ENGINE to the folder with the freshly built engine.
+const engine = process.env.INVEST_TEST_ENGINE;
+test('settings survive a round trip through the real engine', { skip: !engine && 'INVEST_TEST_ENGINE is not set' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'invest-worker-'));
+  const file = path.join(dir, 'config.yaml');
+  process.env.INVEST_BIN_PATH = path.resolve(engine);
+  process.env.INVEST_CONFIG = file;
+  fs.writeFileSync(file, [
+    'general: {data_dir: ' + JSON.stringify(path.join(dir, 'data')) + '}',
+    'broker:',
+    '  default: One',
+    '  accounts:',
+    '    - {name: One, kind: trading212, enabled: false, api_key: not-real-1, api_secret: not-real-2, note: keep}',
+    '    - {name: Two, kind: alpaca, api_key: not-real-3}',
+    'own_section: {a: [1, 2]}',
+  ].join('\n'));
+  const worker = new InvestWorker();
+  try {
+    const read = await worker.settings('read');
+    assert.strictEqual(read.ok, true);
+    assert.strictEqual(read.defaults.trading.paper_trading, true);
+    assert.ok(!JSON.stringify(read).includes('not-real'), 'keys stay masked');
+    assert.match(await worker.call('health_check'), /\S/);
+
+    const accounts = [{ was: 'One', name: 'Renamed – účet' }, { was: 'Two', name: 'Two' }];
+    const saved = await worker.writeConfig({ config: { broker: { default: 'Renamed – účet', accounts }, risk: { max_daily_trades: 3 } } });
+    assert.strictEqual(saved.ok, true, saved.error);
+    assert.strictEqual(saved.config.broker.accounts[0].name, 'Renamed – účet');
+    assert.strictEqual(worker.engineProcess, null, 'the next call starts with the new settings');
+    const text = fs.readFileSync(file, 'utf8');
+    for (const kept of ['not-real-1', 'not-real-2', 'not-real-3', 'note: keep', 'own_section', 'max_daily_trades: 3']) assert.ok(text.includes(kept), kept);
+
+    const refused = await worker.writeConfig({ config: { trading: { paper_trading: false } } });
+    assert.strictEqual(refused.ok, false);
+    assert.match(refused.error, /confirmation/);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), text, 'a refused change writes nothing');
+    assert.match(await worker.call('health_check'), /\S/);
+  } finally {
+    worker.stop();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

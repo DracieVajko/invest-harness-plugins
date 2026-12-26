@@ -1,27 +1,12 @@
 # Invest Connector
 
-Portfolio analysis for your holdings, running entirely on your computer. A bundled Rust engine answers every request - no cloud model, no telemetry. Your data stays under `%APPDATA%\invest-connector` (Windows) or `~/.config/invest-connector` (Linux/macOS).
-
-## What you can do
-
-- Review your portfolio: value, P&L, allocation, positions
-- Generate trading signals and assess portfolio risk (VaR, concentration, liquidity)
-- See a market overview: indices, VIX, breadth, sector performance
-- Build a pie allocation from a risk profile and review it before applying
-- Set, list, check or remove price alerts (take profit, stop loss, trailing stop)
-- Check upcoming earnings and recent news for your holdings
-- Sync positions from your broker (Trading212)
-- Read earlier analysis reports
-
-## Requirements
-
-- Cindy 0.1.143 or newer
-- Internet access for market data (Yahoo Finance) and your broker API
-- Optional: a broker account (Trading212 API key + secret) if you want live positions
+Your Trading 212 portfolio in Cindy: value, risk, simple signals, alerts, news and a Slovak tax estimate. A bundled Rust engine works on your computer. It reads the account and proposes; it never sends an order.
 
 ## Install
 
-Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin's settings page to configure brokers, alerts and engine options.
+The plugin is not in a public marketplace. Install the `invest-connector-<version>.cindy` file (Windows) or, for development, this folder with `invest-mcp` in `bin/`. Needs Cindy 0.1.143 or newer.
+
+Then open the plugin settings, add your Trading 212 account under *Brokers* and save. Use an API key that allows reading only.
 
 ## Tools
 
@@ -32,27 +17,29 @@ Install **Invest Connector** from the Cindy Plugin Manager. Then open the plugin
 | `invest_portfolio` | Positions and performance (`detail`) |
 | `invest_market` | Indices, VIX, breadth, sector performance |
 | `invest_signals` | Signals from held positions (`symbol`, `min_strength`) |
-| `invest_risk` | VaR 95/99, concentration, correlation, leverage, liquidity |
-| `invest_earnings` | Upcoming earnings (`days`) |
-| `invest_build_pie` | Score candidates and propose a 100% allocation (`risk_profile` required) |
+| `invest_risk` | Concentration, limits and rough estimates of daily loss |
+| `invest_earnings` | Earnings dates; no source in this version |
+| `invest_build_pie` | Propose a pie from a fixed list of shares and ETFs (`risk_profile`, `max_stocks`) |
 | `invest_alerts` | `action`: set / list / check / remove, with `symbol`, `take_profit`, `stop_loss`, `trailing_stop` |
 | `invest_news` | Recent news (`hours`, `symbols`) |
-| `invest_broker_sync` | Sync positions (`account`: account name, or `all` for every account) |
+| `invest_broker_sync` | Read positions and cash (`account`: name, or `all`) |
 | `invest_reports` | List or read recent reports (`limit`, `read`, `format`) |
 | `invest_tax` | Slovak tax and tax-loss harvesting estimate (`realized_gains`, `realized_losses`, `exemption`, `other_taxable_income`, `tax_rate`, `health_rate`, `format`) |
 
-`config_read` and `config_write` are internal tools used by the settings page; the assistant cannot call them.
+`config_read` and `config_write` belong to the settings page; the assistant cannot call them.
 
 ## Settings page
 
-Configure broker accounts — add any number of named accounts (Trading212, Alpaca, IBKR), enable or disable each, mark a default account, and remove unused ones. Also set alert defaults, news window, pie defaults and advanced engine options (market data, signals, risk limits, trading guards, run schedule). Each tab has its own save button and writes `config.yaml`. API secrets are never shown in the page: only a masked hint is displayed, and leaving the field empty keeps the stored key. The page has a sidebar layout on desktop that collapses to a tab bar on mobile, adapts to light and dark themes, and is keyboard accessible.
+Slovak or English by the system language, light or dark by the system theme. The page sends only what you changed, and the engine keeps everything else in `config.yaml`. Stored keys never reach the page; an empty key field keeps the stored one. Turning safe mode off needs a second tick.
 
-## Notes
+## Good to know
 
-- The portfolio is empty until a broker is synced or positions exist; signals and risk numbers are then zero, which is correct rather than an error.
-- Rejecting an order or a broker 401/403 is shown with the broker's message; check that the API key belongs to a demo or live account.
-- Alerts are stored in `alerts.json` and evaluated against held positions.
+- The portfolio is empty until the first sync. Signals and risk are then zero.
+- VaR and correlation are rough rules of thumb, not measured from your shares.
+- There is no source of earnings dates in this version; `invest_earnings` says so.
+- Alerts are compared with your positions when you ask. Nothing is sent to you.
+- Alpaca and Interactive Brokers accounts stay in the file but cannot be read yet.
 
 ## Privacy
 
-Local-only processing. Outbound requests go only to Yahoo Finance for market data/news and to the broker API you configure with your own credentials. No analytics, no cloud model, no data collection.
+The engine contacts only Yahoo Finance (prices, news) and Trading 212 (with your key). No telemetry. Keys are stored unencrypted in `config.yaml` in your user profile. What the assistant reads from the tools is processed by the model you use in Cindy.

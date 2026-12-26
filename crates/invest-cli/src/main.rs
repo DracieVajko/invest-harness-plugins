@@ -2,30 +2,36 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use invest_core::{EngineConfig, InvestEngine};
-use std::path::PathBuf;
+use invest_core::{
+    default_config_path, money, money_signed, AlertRule, EarningsTracker, EngineConfig,
+    InvestEngine,
+};
+use std::path::{Path, PathBuf};
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Parser)]
 #[command(name = "invest")]
-#[command(about = "Investment analysis engine", long_about = None)]
+#[command(
+    about = "Portfolio overview, analysis and alerts on your own computer",
+    long_about = "Portfolio overview, analysis and alerts on your own computer.\n\nWithout a command, Invest opens its page in your browser."
+)]
 #[command(version)]
 struct Cli {
-    /// Configuration file path
+    /// Configuration file (default: config.yaml in the user profile)
     #[arg(short, long, global = true)]
     config: Option<PathBuf>,
 
-    /// Data directory
+    /// Folder for the portfolio, alerts, analyses and reports
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 
-    /// Log level
-    #[arg(long, global = true, default_value = "info")]
-    log_level: String,
+    /// Log level: error, warn, info, debug (default: from the settings)
+    #[arg(long, global = true)]
+    log_level: Option<String>,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -58,32 +64,37 @@ enum Commands {
         #[arg(short, long, default_value = "7")]
         days: u32,
     },
-    /// Evaluate a trade (paper trading)
+    /// Check a trade idea against the limits (never sends an order)
     Trade {
         symbol: String,
         action: String,
         quantity: rust_decimal::Decimal,
-        #[arg(short, long)]
-        limit: Option<rust_decimal::Decimal>,
     },
     /// Show configuration
     Config {
         #[arg(long)]
         effective: bool,
     },
+    /// Load positions and cash from the broker accounts that are switched on
+    Sync {
+        /// Name of one account (default: all)
+        account: Option<String>,
+    },
+    /// Ask GitHub whether a newer version exists (downloads nothing)
+    Update,
     /// Show recent reports
     Reports {
         #[arg(short, long, default_value = "10")]
         limit: usize,
     },
-    /// Build a pie allocation (interactive review flow in the plugin UI)
+    /// Build a pie allocation (a proposal; nothing is ordered)
     Pie {
-        /// Risk profile: conservative, moderate, aggressive
-        #[arg(short, long, default_value = "moderate")]
-        risk: String,
-        /// Maximum number of positions
-        #[arg(short, long, default_value = "10")]
-        max_stocks: usize,
+        /// Risk profile: conservative, moderate, aggressive (default: from the settings)
+        #[arg(short, long)]
+        risk: Option<String>,
+        /// Maximum number of positions (default: from the settings)
+        #[arg(short, long)]
+        max_stocks: Option<usize>,
         /// Preferred sectors (comma separated)
         #[arg(short, long, value_delimiter = ',')]
         sectors: Vec<String>,
@@ -101,10 +112,10 @@ enum Commands {
         action: String,
         /// Symbol (required for set/remove)
         symbol: Option<String>,
-        /// Take profit in account currency (default 500)
+        /// Take profit in the portfolio currency (default: from the settings)
         #[arg(long)]
         tp: Option<rust_decimal::Decimal>,
-        /// Stop loss in account currency (default -100)
+        /// Stop loss, a negative amount (default: from the settings)
         #[arg(long, allow_hyphen_values = true)]
         sl: Option<rust_decimal::Decimal>,
         /// Trailing stop percentage
@@ -113,27 +124,27 @@ enum Commands {
     },
     /// Recent news for portfolio or given symbols
     News {
-        /// Lookback window in hours
-        #[arg(short, long, default_value = "28")]
-        hours: u32,
-        /// Symbols (default: portfolio holdings)
+        /// How many past hours (default: from the settings)
+        #[arg(long)]
+        hours: Option<u32>,
+        /// Symbols (default: holdings and followed symbols)
         #[arg(short, long, value_delimiter = ',')]
         symbols: Vec<String>,
     },
     /// Create config, directories and API keys in the user profile (outside the project)
     Init {
-        /// Broker ids to prepare (trading212, alpaca, ibkr)
-        #[arg(long, value_delimiter = ',')]
-        brokers: Vec<String>,
         /// Overwrite an existing configuration
         #[arg(long)]
         force: bool,
     },
-    /// Serve the local WebUI (overview, settings, schedule, reports)
+    /// Start the page with the overview, settings and reports
     Serve {
-        /// Address to listen on
-        #[arg(long, default_value = "127.0.0.1:8765")]
-        bind: String,
+        /// Address to listen on (default: 127.0.0.1 and the first free port from 8765)
+        #[arg(long)]
+        bind: Option<String>,
+        /// Do not open the browser
+        #[arg(long)]
+        no_open: bool,
         /// Disable the API token check (loopback bind only)
         #[arg(long)]
         no_auth: bool,
@@ -156,44 +167,77 @@ enum Commands {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
     let cli = Cli::parse();
+    // Started by a double click: the window would vanish with the message.
+    let double_click = cfg!(windows) && std::env::args_os().len() == 1;
+    if let Err(e) = run(cli).await {
+        eprintln!("Error: {e:#}");
+        if double_click {
+            eprintln!("Press Enter to close this window.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+        std::process::exit(1);
+    }
+}
 
-    let log_level = cli.log_level.parse().unwrap_or(tracing::Level::INFO);
+async fn run(cli: Cli) -> Result<()> {
+    let config_path = cli.config.clone().unwrap_or_else(default_config_path);
+    let command = match cli.command {
+        Some(command) => command,
+        None => {
+            if !config_path.exists() {
+                run_init(&config_path, false)?;
+            }
+            Commands::Serve {
+                bind: None,
+                no_open: false,
+                no_auth: false,
+            }
+        }
+    };
+    if let Commands::Init { force } = &command {
+        return run_init(&config_path, *force);
+    }
+
+    let mut config = EngineConfig::load_or_default(&config_path)?;
+    if let Some(dir) = &cli.data_dir {
+        config.use_data_dir(dir.clone());
+    }
+
+    let level = cli
+        .log_level
+        .as_deref()
+        .unwrap_or(&config.general.log_level);
+    let log_level: tracing::Level = level
+        .parse()
+        .map_err(|_| anyhow::anyhow!("unknown log level '{level}'"))?;
+    // Logs go to stderr, so `invest analyze -f json > file` stays valid JSON.
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::new(format!(
-            "invest={},invest_core={}",
-            log_level, log_level
+            "invest={log_level},invest_core={log_level},invest_webui={log_level}"
         )))
-        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_writer(std::io::stderr),
+        )
         .init();
-
-    // Same location `invest init` writes to, so the CLI sees the profile config.
-    let config_path = cli.config.clone().unwrap_or_else(default_config_path);
-    let mut config = EngineConfig::load_or_default(&config_path)?;
-
-    if let Some(data_dir) = cli.data_dir {
-        config.general.data_dir = data_dir;
-    }
-
-    // init runs before the engine exists and writes outside the project.
-    if let Commands::Init { brokers, force } = &cli.command {
-        run_init(brokers, *force)?;
-        return Ok(());
-    }
 
     config.validate()?;
 
     let engine = InvestEngine::new(config).await?;
 
-    match cli.command {
+    let cur = engine.config().portfolio.base_currency.clone();
+
+    match command {
         Commands::Analyze { format, output } => {
             info!("Running analysis cycle...");
             let result = engine.run_analysis().await?;
 
             let output_str = match format.as_str() {
                 "json" => serde_json::to_string_pretty(&result)?,
-                "markdown" | "md" => format_report_markdown(&result.report),
+                "markdown" | "md" => invest_core::ReportGenerator::render_markdown(&result.report),
                 _ => return Err(anyhow::anyhow!("Unknown format: {}", format)),
             };
 
@@ -208,7 +252,7 @@ async fn main() -> Result<()> {
         Commands::Health => {
             info!("Running health check...");
             let health = engine.health_check().await?;
-            println!("Portfolio Value: ${:.2}", health.portfolio_value);
+            println!("Portfolio Value: {}", money(health.portfolio_value, &cur));
             println!("Positions: {}", health.positions_count);
             println!(
                 "Last Update: {}",
@@ -227,13 +271,17 @@ async fn main() -> Result<()> {
 
         Commands::Portfolio { detail } => {
             let portfolio = engine.portfolio.refresh().await?;
-            println!("Total Value: ${:.2}", portfolio.total_value);
-            println!("Cash: ${:.2}", portfolio.cash);
-            println!("Invested: ${:.2}", portfolio.invested);
-            println!("Unrealized P&L: ${:+.2}", portfolio.unrealized_pnl);
+            println!("Total Value: {}", money(portfolio.total_value, &cur));
+            println!("Cash: {}", money(portfolio.cash, &cur));
+            println!("Invested: {}", money(portfolio.invested, &cur));
             println!(
-                "Day Change: ${:+.2} ({:+.2}%)",
-                portfolio.day_change, portfolio.day_change_pct
+                "Unrealized P&L: {}",
+                money_signed(portfolio.unrealized_pnl, &cur)
+            );
+            println!(
+                "Day Change: {} ({:+.2}%)",
+                money_signed(portfolio.day_change, &cur),
+                portfolio.day_change_pct
             );
             println!("Positions: {}", portfolio.positions.len());
 
@@ -241,11 +289,11 @@ async fn main() -> Result<()> {
                 println!("\nPositions:");
                 for (symbol, pos) in &portfolio.positions {
                     println!(
-                        "  {}: {} shares @ ${:.2} = ${:.2} ({:+.2}%)",
+                        "  {}: {} shares @ {} = {} ({:+.2}%)",
                         symbol,
                         pos.quantity,
-                        pos.current_price,
-                        pos.market_value,
+                        money(pos.current_price, &pos.currency),
+                        money(pos.market_value, &cur),
                         pos.unrealized_pnl_pct
                     );
                 }
@@ -310,20 +358,16 @@ async fn main() -> Result<()> {
             let risk = engine.risk_manager.assess(&portfolio, &signals).await?;
 
             println!("Portfolio Risk Score: {:.1}/100", risk.portfolio_risk_score);
-            println!("Max Position Risk: {:.1}%", risk.max_position_risk);
-            println!("Sector Concentration: {:.1}%", risk.sector_concentration);
-            println!("Correlation Risk: {:.1}%", risk.correlation_risk);
-            println!("VaR 95% 1d: ${:.2}", risk.var_95_1d);
-            println!("Leverage: {:.2}x", risk.leverage);
-            println!("Liquidity Score: {:.1}/100", risk.liquidity_score);
+            println!("Largest Position: {:.1}%", risk.max_position_risk);
+            println!(
+                "VaR 95% 1d (rough, assumes 15% yearly volatility): {}",
+                money(risk.var_95_1d, &cur)
+            );
 
             if !risk.violations.is_empty() {
                 println!("\nViolations:");
                 for v in &risk.violations {
-                    println!(
-                        "  [{:?}] {}: {:.1} > {:.1}",
-                        v.severity, v.rule, v.current_value, v.limit
-                    );
+                    println!("  [{:?}] {}", v.severity, v.message);
                 }
             }
         }
@@ -336,7 +380,7 @@ async fn main() -> Result<()> {
                 .await?;
 
             if earnings.is_empty() {
-                println!("No upcoming earnings in {} days.", days);
+                println!("{}", EarningsTracker::UNAVAILABLE);
             } else {
                 println!("Upcoming Earnings ({} days):", days);
                 for e in earnings {
@@ -356,63 +400,91 @@ async fn main() -> Result<()> {
             symbol,
             action,
             quantity,
-            limit: _,
         } => {
-            let portfolio = engine.portfolio.refresh().await?;
-            let market = engine.market_data.fetch_snapshot(&portfolio).await?;
-            let signals = engine.signal_engine.generate(&portfolio, &market).await?;
-            let risk = engine.risk_manager.assess(&portfolio, &signals).await?;
-            let decisions = engine.trader.generate_decisions(&signals, &risk).await?;
-
-            let decision = decisions.iter().find(|d| {
-                d.symbol == symbol
-                    && format!("{:?}", d.action).to_lowercase() == action.to_lowercase()
-            });
-
-            if let Some(d) = decision {
-                println!(
-                    "Found decision: {} {} shares @ ${:.2}",
-                    d.action, d.quantity, d.estimated_price
-                );
-                println!("Rationale: {}", d.rationale);
-
-                let check = engine
-                    .risk_manager
-                    .check_pre_trade(
-                        &symbol,
-                        d.action,
-                        quantity.max(d.quantity),
-                        d.estimated_price,
-                    )
-                    .await?;
-                if check.passed {
-                    println!("Pre-trade check: PASSED");
-                    if engine.config().trading.paper_trading {
-                        println!(
-                            "Paper trade (simulated): {} {} @ ${:.2}",
-                            d.action, quantity, d.estimated_price
-                        );
-                    } else {
-                        println!("LIVE TRADING NOT ENABLED - Set paper_trading=false in config");
-                    }
-                } else {
-                    println!("Pre-trade check: FAILED");
-                    for w in check.warnings {
-                        println!("  Warning: {}", w);
-                    }
-                }
-            } else {
-                println!("No matching decision found for {} {}", action, symbol);
+            let action = match action.to_lowercase().as_str() {
+                "buy" => invest_core::TradeAction::Buy,
+                "sell" => invest_core::TradeAction::Sell,
+                other => anyhow::bail!("Unknown action '{other}'. Use buy or sell."),
+            };
+            if quantity <= rust_decimal::Decimal::ZERO {
+                anyhow::bail!("The quantity must be greater than zero.");
             }
+            engine.portfolio.refresh().await?;
+            let quote = engine.market_data.get_quote(&symbol).await?;
+            let price_currency = quote.currency.clone().unwrap_or_else(|| cur.clone());
+            println!(
+                "{action} {quantity} {symbol} @ {}",
+                money(quote.price, &price_currency)
+            );
+            let check = engine
+                .risk_manager
+                .check_pre_trade(&symbol, action, quantity, quote.price)
+                .await?;
+            if check.passed {
+                println!("Within your limits.");
+            } else {
+                println!("Outside your limits:");
+            }
+            for w in check.warnings {
+                println!("  {w}");
+            }
+            println!("Nothing was ordered: Invest only checks. Place orders in your broker's app.");
         }
 
         Commands::Config { effective } => {
-            let config = engine.config();
             if effective {
-                println!("{}", serde_yaml::to_string(config)?);
+                let mut shown = serde_json::to_value(engine.config())?;
+                invest_core::settings::mask_secrets(&mut shown);
+                println!("{}", serde_yaml::to_string(&shown)?);
             } else {
-                println!("Config loaded from: {:?}", cli.config);
-                println!("Data dir: {}", config.general.data_dir.display());
+                println!("Config file: {}", config_path.display());
+                println!(
+                    "Data folder: {}",
+                    engine.config().general.data_dir.display()
+                );
+            }
+        }
+
+        Commands::Sync { account } => {
+            let results = engine.sync_accounts(account.as_deref()).await?;
+            for r in &results {
+                match &r.error {
+                    Some(e) => println!("{}: failed - {e}", r.account),
+                    None => println!(
+                        "{}: {} positions, cash {}",
+                        r.account,
+                        r.positions,
+                        money(r.cash, &r.currency)
+                    ),
+                }
+            }
+            if results.iter().all(|r| r.error.is_some()) {
+                anyhow::bail!("nothing was synced; the stored portfolio was not changed");
+            }
+        }
+
+        Commands::Update => {
+            let r = invest_webui::update::check().await;
+            let text = |key: &str| r[key].as_str().unwrap_or("").to_string();
+            if r["checked"] != true {
+                anyhow::bail!("the check failed: {}", text("error"));
+            } else if r["no_release"] == true {
+                println!(
+                    "You have {}. No release has been published yet.",
+                    text("current")
+                );
+            } else if r["update_available"] == true {
+                let link = r["download"]
+                    .as_str()
+                    .map_or_else(|| text("url"), String::from);
+                println!(
+                    "Version {} is available (you have {}).",
+                    text("latest"),
+                    text("current")
+                );
+                println!("Download: {link}");
+            } else {
+                println!("You have the latest version ({}).", text("current"));
             }
         }
 
@@ -438,6 +510,16 @@ async fn main() -> Result<()> {
             exclude,
             save,
         } => {
+            let defaults = &engine.config().pie_builder;
+            let risk = risk.unwrap_or_else(|| defaults.default_risk_profile.clone());
+            let max_stocks = max_stocks.unwrap_or(defaults.max_stocks);
+            let sectors = if sectors.is_empty() {
+                defaults.preferred_sectors.clone()
+            } else {
+                sectors
+            };
+            let mut exclude = exclude;
+            exclude.extend(defaults.excluded_symbols.iter().cloned());
             println!(
                 "Scanning market for {} stocks (risk: {})...",
                 max_stocks, risk
@@ -477,7 +559,7 @@ async fn main() -> Result<()> {
             sl,
             trailing,
         } => {
-            let store = invest_core::AlertStore::new(engine.config().general.data_dir.clone());
+            let store = engine.alert_store();
             match action.as_str() {
                 "list" => {
                     let rules = store.list().await;
@@ -504,27 +586,28 @@ async fn main() -> Result<()> {
                 }
                 "set" => {
                     let sym = symbol.ok_or_else(|| anyhow::anyhow!("Symbol required"))?;
-                    let tp = tp.unwrap_or(rust_decimal::Decimal::from(500));
-                    let sl = sl.unwrap_or(rust_decimal::Decimal::from(-100));
-                    let mut rule = invest_core::AlertRule::with_defaults(&sym, tp, sl);
-                    rule.trailing_stop_pct = trailing;
-                    store.set(rule).await;
+                    let mut rule = AlertRule::from_config(&sym, engine.config());
+                    rule.take_profit = tp.or(rule.take_profit);
+                    rule.stop_loss = sl.or(rule.stop_loss);
+                    rule.trailing_stop_pct = trailing.or(rule.trailing_stop_pct);
+                    let amount = |v: Option<rust_decimal::Decimal>| {
+                        v.map_or_else(|| "off".into(), |v| money(v, &cur))
+                    };
                     println!(
-                        "Alert set for {}: take profit ${:.2}, stop loss ${:.2}{}",
+                        "Alert for {}: take profit {}, stop loss {}, trailing {}",
                         sym,
-                        tp,
-                        sl,
-                        trailing
-                            .map(|t| format!(", trailing {:.1}%", t))
-                            .unwrap_or_default()
+                        amount(rule.take_profit),
+                        amount(rule.stop_loss),
+                        rule.trailing_stop_pct
+                            .map_or_else(|| "off".into(), |t| format!("{t}%"))
                     );
+                    store.set(rule).await?;
                 }
                 "remove" => {
                     let sym = symbol.ok_or_else(|| anyhow::anyhow!("Symbol required"))?;
-                    println!("Removed: {}", store.remove(&sym).await);
+                    println!("Removed: {}", store.remove(&sym).await?);
                 }
-                _ => {
-                    // check
+                "check" => {
                     let portfolio = engine.portfolio.refresh().await?;
                     let hits = store.check(&portfolio.positions).await;
                     if hits.is_empty() {
@@ -534,13 +617,16 @@ async fn main() -> Result<()> {
                         println!("[{}] {}", h.kind, h.message);
                     }
                 }
+                other => anyhow::bail!("Unknown action '{other}'. Use list, set, check or remove."),
             }
         }
 
         Commands::News { hours, symbols } => {
+            let hours = hours
+                .unwrap_or(engine.config().news.lookahead_hours)
+                .clamp(1, 720);
             let syms = if symbols.is_empty() {
-                let p = engine.portfolio.refresh().await?;
-                p.positions.keys().cloned().collect::<Vec<_>>()
+                engine.news_symbols().await?
             } else {
                 symbols
             };
@@ -553,7 +639,7 @@ async fn main() -> Result<()> {
                 }
                 for it in items {
                     println!(
-                        "[{}] {} - {} ({} )",
+                        "[{}] {} - {} ({})",
                         it.symbol,
                         it.published_at.format("%m-%d %H:%M"),
                         it.title,
@@ -566,13 +652,19 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Serve { bind, no_auth } => {
+        Commands::Serve {
+            bind,
+            no_open,
+            no_auth,
+        } => {
             invest_webui::serve(
                 std::sync::Arc::new(engine),
                 invest_webui::ServeOptions {
                     bind,
                     no_auth,
                     config_path,
+                    data_dir: cli.data_dir,
+                    open: !no_open,
                 },
             )
             .await?;
@@ -593,9 +685,9 @@ async fn main() -> Result<()> {
                 match engine.run_analysis().await {
                     Ok(result) => {
                         println!(
-                            "Run {} complete: portfolio ${:.2} | signals {} | decisions {}",
+                            "Run {} complete: portfolio {} | signals {} | decisions {}",
                             result.run_id,
-                            result.report.portfolio_summary.total_value,
+                            money(result.report.portfolio_summary.total_value, &cur),
                             result.signals.len(),
                             result.decisions.len()
                         );
@@ -636,152 +728,54 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-/// `config.yaml` in the user profile (where `invest init` writes it).
-fn default_config_path() -> PathBuf {
-    dirs::config_dir()
-        .map(|dir| dir.join("invest-connector").join("config.yaml"))
-        .unwrap_or_else(|| PathBuf::from("config.yaml"))
-}
-
-fn run_init(brokers: &[String], force: bool) -> Result<()> {
-    use std::io::Write;
-
-    let config_dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("invest-connector");
-    let data_dir = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("invest-connector");
-
-    std::fs::create_dir_all(&config_dir)?;
-    std::fs::create_dir_all(data_dir.join("reports"))?;
-    std::fs::create_dir_all(data_dir.join("backup"))?;
-    std::fs::create_dir_all(data_dir.join("cache"))?;
-
-    println!("Config dir: {}", config_dir.display());
-    println!("Data dir:   {}", data_dir.display());
-
-    // Write config.yaml outside the project directory.
-    let config_file = config_dir.join("config.yaml");
+/// Create the settings file and the access keys next to it.
+fn run_init(config_file: &Path, force: bool) -> Result<()> {
     if config_file.exists() && !force {
-        println!(
-            "Config already exists (use --force to overwrite): {}",
-            config_file.display()
-        );
+        println!("Settings already exist: {}", config_file.display());
     } else {
-        let cfg = EngineConfig::default();
-        let yaml = serde_yaml::to_string(&cfg)?;
-        std::fs::write(&config_file, yaml)?;
-        println!("Wrote {}", config_file.display());
-    }
-
-    // Generate internal API keys next to the config, in the user profile.
-    let keys_file = config_dir.join("internal_keys.json");
-    if keys_file.exists() && !force {
-        println!(
-            "Keys already exist (use --force to rotate): {}",
-            keys_file.display()
-        );
-    } else {
-        let key = |len: usize| -> String {
-            use std::fmt::Write as _;
-            let mut s = String::new();
-            while s.len() < len {
-                let _ = write!(s, "{}", uuid::Uuid::new_v4().simple());
-            }
-            s.truncate(len);
-            s
-        };
-        let keys = serde_json::json!({
-            "engine_api_key": key(64),
-            "mcp_api_key": key(64),
-            "webhook_secret": key(64),
-            "created_at": chrono::Utc::now().to_rfc3339(),
-        });
-        let mut f = std::fs::File::create(&keys_file)?;
-        f.write_all(serde_json::to_string_pretty(&keys)?.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&keys_file)?.permissions();
-            perms.set_mode(0o600);
-            std::fs::set_permissions(&keys_file, perms)?;
+        if config_file.exists() {
+            let backup = config_file.with_extension("yaml.bak");
+            std::fs::copy(config_file, &backup)?;
+            println!("Previous settings kept in {}", backup.display());
         }
-        println!("Wrote {}", keys_file.display());
+        let text = include_str!("../../../config.example.yaml");
+        invest_core::write_atomic(config_file, text, true)?;
+        println!("Settings: {}", config_file.display());
     }
-
-    for broker in brokers {
-        println!(
-            "Broker '{}': set its API key in config.yaml or via the Cindy settings UI.",
-            broker
-        );
-    }
-
-    println!("\nNext steps:");
-    println!("  1. invest --config \"{}\" health", config_file.display());
-    println!("  2. invest --config \"{}\" analyze", config_file.display());
+    invest_webui::state::ensure_api_key(config_file)?;
     println!(
-        "  3. invest-mcp --config \"{}\"   (for MCP clients)",
-        config_file.display()
+        "Access keys: {}",
+        config_file.with_file_name("internal_keys.json").display()
     );
-
+    println!("Next: run `invest` to open the page in your browser.");
     Ok(())
 }
 
-fn format_report_markdown(report: &invest_core::Report) -> String {
-    let mut md = String::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    md.push_str(&format!(
-        "# Investment Report - {}\n\n",
-        report.generated_at.format("%Y-%m-%d %H:%M UTC")
-    ));
-    md.push_str(&format!("**Run ID:** {}\n\n", report.id));
-
-    let ps = &report.portfolio_summary;
-    md.push_str("## Portfolio Summary\n\n");
-    md.push_str(&format!("- **Total Value:** ${:.2}\n", ps.total_value));
-    md.push_str(&format!("- **Cash:** ${:.2}\n", ps.cash));
-    md.push_str(&format!("- **Invested:** ${:.2}\n", ps.invested));
-    md.push_str(&format!(
-        "- **Unrealized P&L:** ${:.2}\n",
-        ps.unrealized_pnl
-    ));
-    md.push_str(&format!(
-        "- **Day Change:** ${:+.2} ({:+.2}%)\n",
-        ps.day_change, ps.day_change_pct
-    ));
-    md.push_str(&format!("- **Positions:** {}\n\n", ps.positions_count));
-
-    md.push_str("### Top Holdings\n\n");
-    md.push_str("| Symbol | Value | Weight | P&L | P&L % |\n");
-    md.push_str("|--------|-------|--------|-----|-------|\n");
-    for h in &ps.top_holdings {
-        md.push_str(&format!(
-            "| {} | ${:.2} | {:.1}% | ${:+.2} | {:+.2}% |\n",
-            h.symbol, h.market_value, h.weight_pct, h.unrealized_pnl, h.unrealized_pnl_pct
-        ));
+    #[test]
+    fn command_line_is_consistent() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        assert!(Cli::parse_from(["invest"]).command.is_none());
     }
-    md.push('\n');
 
-    md.push_str("## Signals\n\n");
-    if report.signals.is_empty() {
-        md.push_str("No signals generated.\n\n");
-    } else {
-        md.push_str("| Symbol | Type | Source | Strength | Confidence | Rationale |\n");
-        md.push_str("|--------|------|--------|----------|------------|-----------|\n");
-        for s in &report.signals {
-            md.push_str(&format!(
-                "| {} | {} | {} | {:.0}% | {:.0}% | {} |\n",
-                s.symbol,
-                s.signal_type,
-                s.source,
-                s.strength * rust_decimal::Decimal::from(100),
-                s.confidence * rust_decimal::Decimal::from(100),
-                s.rationale
-            ));
-        }
+    #[test]
+    fn init_keeps_existing_settings_unless_forced() {
+        let dir =
+            std::env::temp_dir().join(format!("invest-init-{}", invest_webui::state::random_key()));
+        let file = dir.join("config.yaml");
+        run_init(&file, false).unwrap();
+        EngineConfig::load(&file).unwrap().validate().unwrap();
+        std::fs::write(&file, "portfolio: {base_currency: CZK}\n").unwrap();
+        run_init(&file, false).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("CZK"));
+        run_init(&file, true).unwrap();
+        assert!(std::fs::read_to_string(dir.join("config.yaml.bak"))
+            .unwrap()
+            .contains("CZK"));
+        let _ = std::fs::remove_dir_all(dir);
     }
-    md.push('\n');
-
-    md
 }

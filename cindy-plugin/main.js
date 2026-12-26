@@ -21,8 +21,8 @@ const BUDGET = {
 /* Every agent-callable tool in ghost.json, with the budget it needs. The
  * worker maps the Cindy tool name to the engine MCP tool name.
  * config_read/config_write are settings-page internals declared in ghost.json
- * for host method validation; they must NOT be agent-callable (they expose
- * broker API credentials / arbitrary config writes). */
+ * for host method validation; they must NOT be agent-callable (an assistant
+ * could switch safe mode off or replace the broker keys). */
 const TOOLS = {
   invest_status: BUDGET.fast,
   invest_health: BUDGET.fast,
@@ -179,8 +179,8 @@ async function runSettingsRequest(msg) {
       return { type: 'settings-response', reqId: reqId, ok: true, health: health };
     }
     if (msg.action === 'broker') {
-      const broker = (msg.args && msg.args.broker) || 'all';
-      const result = await callWorker('invest_broker_sync', { broker: broker }, BUDGET.normal);
+      const account = (msg.args && msg.args.account) || 'all';
+      const result = await callWorker('invest_broker_sync', { account: account }, BUDGET.normal);
       return { type: 'settings-response', reqId: reqId, ok: true, result: result };
     }
     if (msg.action === 'alerts') {
@@ -195,7 +195,8 @@ async function runSettingsRequest(msg) {
         type: 'settings-response',
         reqId: reqId,
         ok: ok,
-        config: ok ? (result && result.config) || {} : undefined,
+        config: ok ? result.config || {} : undefined,
+        defaults: ok ? result.defaults || {} : undefined,
         error: ok ? undefined : { code: 'READ_FAILED', message: (result && result.error) || 'Read failed' },
       };
     }
@@ -203,7 +204,7 @@ async function runSettingsRequest(msg) {
       const raw = await requestWorker('config_write', msg.args || {}, BUDGET.fast);
       const result = parseWorkerJson(raw);
       const ok = !!(result && result.ok !== false);
-      return { type: 'settings-response', reqId: reqId, ok: ok, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } };
+      return { type: 'settings-response', reqId: reqId, ok: ok, config: ok ? result.config : undefined, error: ok ? undefined : { code: 'WRITE_FAILED', message: (result && result.error) || 'Write failed' } };
     }
     return {
       type: 'settings-response',

@@ -8,11 +8,175 @@
  *
  * Config flow:
  *   page  --BroadcastChannel--> main.js --cindy.node.request--> worker.cjs
- *   worker.cjs reads/writes %APPDATA%\invest-connector\config.yaml
+ *   worker.cjs asks the engine to read or change config.yaml
+ *
+ * Keys arrive masked. The page sends only what changed.
  */
 
 (function () {
   'use strict';
+
+  /* ------------------------------------------------------------- language --- */
+
+  // The page is written in English; Slovak replaces the texts when the system
+  // language is Slovak. The English text is the key.
+  const SK = {
+    'Settings': 'Nastavenia',
+    'Local portfolio engine': 'Portfólio na tomto počítači',
+    'Sections': 'Časti',
+    'Settings sections': 'Časti nastavení',
+    'General': 'Všeobecné',
+    'Brokers': 'Brokeri',
+    'Alerts': 'Upozornenia',
+    'News': 'Správy',
+    'Pie Builder': 'Koláč',
+    'Advanced': 'Rozšírené',
+    'Runs on this computer': 'Beží na tomto počítači',
+    'Only Yahoo Finance and Trading 212 are contacted.': 'Pripája sa iba k Yahoo Finance a Trading 212.',
+    'Changes apply after saving.': 'Zmeny platia po uložení.',
+    'Basics': 'Základ',
+    'Data folder': 'Priečinok s dátami',
+    'Reports, alerts and the portfolio are kept here.': 'Sú v ňom reporty, upozornenia a portfólio.',
+    'Details in the log': 'Podrobnosti v zázname',
+    'Debug': 'Všetko',
+    'Info': 'Bežné',
+    'Warning': 'Varovania',
+    'Error': 'Iba chyby',
+    'Portfolio currency': 'Mena portfólia',
+    'Choose the currency of your broker account.': 'Vyberte menu svojho účtu u brokera.',
+    'Engine status': 'Stav jadra',
+    'The engine on this computer and the saved portfolio.': 'Jadro na tomto počítači a uložené portfólio.',
+    'Checking engine…': 'Kontrolujem jadro…',
+    'Test connection': 'Otestovať spojenie',
+    'Refresh status': 'Obnoviť stav',
+    'Save changes': 'Uložiť zmeny',
+    'Broker accounts': 'Účty u brokera',
+    'Invest reads positions and cash from Trading 212. Create an API key in the Trading 212 app under Settings → API and allow only reading.': 'Invest číta pozície a hotovosť z Trading 212. Kľúč vytvoríte v aplikácii Trading 212 v časti Nastavenia → API. Povoľte iba čítanie.',
+    'Add account': 'Pridať účet',
+    'Keys are stored unencrypted in': 'Kľúče sú uložené nešifrované v',
+    'Test accounts': 'Otestovať účty',
+    'Limits for new alerts': 'Limity pre nové upozornenia',
+    'Take profit': 'Zisk',
+    'Stop loss': 'Strata',
+    'Trailing stop': 'Pokles zisku',
+    'Amount (': 'Suma (',
+    'Profit on one position.': 'Zisk na jednej pozícii.',
+    'A negative number.': 'Záporné číslo.',
+    'Drop from the highest profit. 0 leaves it out.': 'Pokles z najvyššieho zisku. 0 ho vynechá.',
+    'What these settings mean': 'Kedy príde upozornenie',
+    'Take profit at a profit of': 'Zisk dosiahne',
+    'Stop loss at a loss of': 'Strata dosiahne',
+    'Trailing stop at a drop of': 'Zisk klesne z maxima o',
+    'Position alerts': 'Upozornenia na pozície',
+    'Invest compares them with your positions when you or the assistant ask for a check. It sends no messages.': 'Invest ich porovná s pozíciami, keď o to požiadate vy alebo asistent. Správy neposiela.',
+    'Add position alert': 'Pridať upozornenie',
+    'Headlines come from Yahoo Finance.': 'Titulky sú z Yahoo Finance.',
+    'How many past hours': 'Koľko hodín dozadu',
+    '28 hours cover the last US trading day.': '28 hodín pokryje posledný obchodný deň v USA.',
+    'Also follow': 'Sledovať aj',
+    'Symbols you do not own, separated by commas.': 'Symboly, ktoré nevlastníte, oddelené čiarkou.',
+    'Pie builder': 'Zostavenie koláča',
+    'Defaults used when you ask the assistant to propose a pie.': 'Použijú sa, keď asistenta požiadate o návrh koláča.',
+    'Risk': 'Riziko',
+    'Conservative': 'Nízke',
+    'Moderate': 'Stredné',
+    'Aggressive': 'Vysoké',
+    'Number of stocks': 'Počet akcií',
+    'Sectors': 'Sektory',
+    'Separated by commas. Empty means all.': 'Oddelené čiarkou. Prázdne znamená všetky.',
+    'Never include': 'Nikdy nezaradiť',
+    'Symbols separated by commas.': 'Symboly oddelené čiarkou.',
+    'Invest scores a fixed list of well-known shares and ETFs and proposes percentages. It never changes your pies at the broker.': 'Invest ohodnotí pevný zoznam známych akcií a ETF a navrhne percentá. Vaše koláče u brokera nikdy nemení.',
+    'Limits and signals': 'Limity a signály',
+    'Used for proposals and warnings. Invest never places an order.': 'Podľa nich vznikajú návrhy a upozornenia. Invest nikdy nezadáva pokyny.',
+    'Market data': 'Ceny',
+    'Reuse prices for (seconds)': 'Ceny použiť znova počas (sekundy)',
+    'Signals': 'Signály',
+    'Days of prices used': 'Počet dní cien',
+    'Weakest signal to use (0 to 1)': 'Najslabší použitý signál (0 až 1)',
+    'Calculate signals (RSI and moving averages)': 'Počítať signály (RSI a kĺzavé priemery)',
+    'Limits': 'Limity',
+    'Largest single position (%)': 'Najväčšia jedna pozícia (%)',
+    'Cash reserve (%)': 'Rezerva v hotovosti (%)',
+    'Warn when a position loses (%)': 'Upozorniť pri strate pozície (%)',
+    'Proposals per analysis': 'Návrhov na jednu analýzu',
+    'Safety': 'Bezpečnosť',
+    'Safe mode: the engine refuses every order': 'Bezpečný režim: jadro odmietne každý pokyn',
+    'I understand that safe mode will be off': 'Rozumiem, že bezpečný režim bude vypnutý',
+    'Smallest trade to propose (': 'Najmenší navrhnutý obchod (',
+    'Stop buying after a daily loss of (%)': 'Nenakupovať po dennej strate (%)',
+    'Discard changes': 'Zahodiť zmeny',
+    'off': 'vypnuté',
+    'Request failed': 'Požiadavka zlyhala',
+    'This host does not let the settings page reach the plugin.': 'Aplikácia nedovolí stránke nastavení spojiť sa s pluginom.',
+    'The engine did not answer in time.': 'Jadro neodpovedalo včas.',
+    'No position alerts yet. Add a symbol below.': 'Zatiaľ žiadne upozornenia. Pridajte symbol nižšie.',
+    'Remove': 'Odstrániť',
+    'Remove alert for {symbol}': 'Odstrániť upozornenie pre {symbol}',
+    'Could not load position alerts: {error}': 'Upozornenia sa nenačítali: {error}',
+    'Alert removed for {symbol}': 'Upozornenie pre {symbol} je odstránené',
+    'Remove failed: {error}': 'Odstránenie zlyhalo: {error}',
+    'Enter a symbol first, e.g. AAPL.': 'Najprv zadajte symbol, napríklad AAPL.',
+    'Alert added for {symbol}': 'Upozornenie pre {symbol} je pridané',
+    'Add failed: {error}': 'Pridanie zlyhalo: {error}',
+    'Not supported': 'Nepodporované',
+    'Off': 'Vypnutý',
+    'Practice': 'Cvičný',
+    'Real money': 'Skutočné peniaze',
+    'Account name': 'Názov účtu',
+    'Use account {name}': 'Používať účet {name}',
+    'Stored. Type to replace.': 'Uložený. Nový ho nahradí.',
+    'Not set': 'Nezadaný',
+    'API key': 'API kľúč',
+    'API secret': 'Tajný kľúč (secret)',
+    'Practice account': 'Cvičný účet',
+    'Invest cannot read this broker yet. The account stays in the file.': 'Tohto brokera Invest zatiaľ nečíta. Účet ostane v súbore.',
+    'Main account': 'Hlavný účet',
+    'Accounts: {all}, in use: {on}, main: {main}': 'Účty: {all}, používané: {on}, hlavný: {main}',
+    'Account removed. Save to keep the change.': 'Účet je odstránený. Zmenu potvrďte uložením.',
+    'Could not read the settings: {error}': 'Nastavenia sa nenačítali: {error}',
+    'Every broker account needs a name.': 'Každý účet potrebuje názov.',
+    'Broker account names must be unique: {name}': 'Názvy účtov sa nesmú opakovať: {name}',
+    'Check this value: {field}': 'Skontrolujte hodnotu: {field}',
+    'Confirm that safe mode should be off.': 'Potvrďte vypnutie bezpečného režimu.',
+    'Settings saved.': 'Nastavenia sú uložené.',
+    'Save failed: {error}': 'Uloženie zlyhalo: {error}',
+    'Engine connected': 'Jadro je pripojené',
+    'Engine not reachable: {error}': 'Jadro nie je dostupné: {error}',
+    'Engine is reachable.': 'Jadro odpovedá.',
+    'Health check failed: {error}': 'Kontrola zlyhala: {error}',
+    'Save the changes first.': 'Najprv uložte zmeny.',
+    'No account is switched on.': 'Žiadny účet nie je zapnutý.',
+    'Switch on at least one account.': 'Zapnite aspoň jeden účet.',
+    'Accounts that failed: {count}': 'Účty s chybou: {count}',
+    'Accounts checked.': 'Účty sú skontrolované.',
+    'Unsaved changes discarded.': 'Neuložené zmeny sú zahodené.',
+    ', readable by your user account. An empty field keeps the stored key.': ', prečíta ich váš používateľský účet. Prázdne pole ponechá uložený kľúč.',
+  };
+  const slovak = /^sk\b/i.test(navigator.language || '');
+
+  function t(text, values) {
+    let out = (slovak && SK[text]) || text;
+    Object.keys(values || {}).forEach(function (name) {
+      out = out.split('{' + name + '}').join(String(values[name]));
+    });
+    return out;
+  }
+
+  function translatePage() {
+    if (!slovak) return;
+    document.documentElement.lang = 'sk';
+    document.title = t(document.title);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent.trim();
+      if (text && SK[text]) node.textContent = node.textContent.replace(text, SK[text]);
+    }
+    document.querySelectorAll('[aria-label]').forEach(function (node) {
+      node.setAttribute('aria-label', t(node.getAttribute('aria-label')));
+    });
+  }
+  translatePage();
 
   /* ---------------------------------------------------------------- tabs --- */
 
@@ -109,7 +273,7 @@
       if (!waiter) return;
       pending.delete(msg.reqId);
       if (msg.ok) waiter.resolve(msg);
-      else waiter.reject(new Error((msg.error && msg.error.message) || 'Request failed'));
+      else waiter.reject(new Error((msg.error && msg.error.message) || t('Request failed')));
     };
   }
 
@@ -127,7 +291,7 @@
 
   function request(action, args) {
     if (!channel) {
-      return Promise.reject(new Error('This host does not let the settings page reach the plugin.'));
+      return Promise.reject(new Error(t('This host does not let the settings page reach the plugin.')));
     }
     const reqId = String(++requestSeq);
     return new Promise(function (resolve, reject) {
@@ -145,7 +309,7 @@
       }, 1500);
       setTimeout(function () {
         clearInterval(retry);
-        if (pending.delete(reqId)) reject(new Error('The engine did not answer in time.'));
+        if (pending.delete(reqId)) reject(new Error(t('The engine did not answer in time.')));
       }, 60000);
     });
   }
@@ -166,8 +330,8 @@
     config_read: function () {
       return request('config_read', {}).then(function (reply) { return reply.config || {}; });
     },
-    config_write: function (config) {
-      return request('config_write', config);
+    config_write: function (changes) {
+      return request('config_write', changes).then(function (reply) { return reply.config || {}; });
     },
   };
 
@@ -197,24 +361,6 @@
     o[keys[keys.length - 1]] = value;
   }
 
-  function deepMerge(target, source) {
-    for (const key of Object.keys(source)) {
-      if (
-        source[key] !== null &&
-        typeof source[key] === 'object' &&
-        !Array.isArray(source[key]) &&
-        target[key] &&
-        typeof target[key] === 'object' &&
-        !Array.isArray(target[key])
-      ) {
-        deepMerge(target[key], source[key]);
-      } else if (source[key] !== undefined) {
-        target[key] = source[key];
-      }
-    }
-    return target;
-  }
-
   function el(id) { return document.getElementById(id); }
 
   function val(id) {
@@ -222,76 +368,16 @@
     return node ? node.value : '';
   }
 
-  function checked(id) {
-    const node = el(id);
-    return node ? node.checked : false;
-  }
-
-  function setVal(id, value) {
-    const node = el(id);
-    if (!node || value === undefined || value === null) return;
-    // A corrupted structured value must not blank the field or render as
-    // "[object Object]": leave the HTML default in place.
-    if (typeof value === 'object') return;
-    node.value = value;
-  }
-
-  function setChecked(id, value) {
-    const node = el(id);
-    if (!node || value === undefined || value === null) return;
-    node.checked = !!value;
-  }
-
-  // List values are stored as arrays; tolerate a plain string or a corrupted
-  // value by falling back to an empty field.
-  function setList(id, value) {
-    if (Array.isArray(value)) setVal(id, value.join(', '));
-    else if (typeof value === 'string') setVal(id, value);
-  }
-
-  // Masked password field: if the user cleared it (empty), don't overwrite.
-  function passwordVal(id, currentValue) {
-    const node = el(id);
-    if (!node) return undefined;
-    const v = node.value.trim();
-    return v ? v : currentValue;
-  }
-
-  function numberOr(id, fallback) {
-    const raw = val(id);
-    const n = parseFloat(raw);
-    return isNaN(n) ? fallback : n;
-  }
-
-  function intOr(id, fallback) {
-    const raw = val(id);
-    const n = parseInt(raw, 10);
-    return isNaN(n) ? fallback : n;
-  }
-
-  function commaList(id) {
-    return val(id).split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
-  }
-
-  /* -------------------------------------------------------------- defaults --- */
-
-  // Captured from the HTML before the saved config overwrites the fields.
-  const DEFAULT_STATE = {};
-  document.querySelectorAll('input[id], select[id], textarea[id]').forEach(function (node) {
-    DEFAULT_STATE[node.id] = node.type === 'checkbox' ? node.checked : node.value;
-  });
-
   /* ----------------------------------------------------------- alert summary --- */
 
   function updateAlertSummary() {
-    const tp = numberOr('defaultTakeProfit', 500);
-    const sl = numberOr('defaultStopLoss', -100);
-    const trail = numberOr('trailingStop', 5);
-    const interval = intOr('alertInterval', 15);
-    setText('ruleTp', (tp >= 0 ? '+' : '') + tp);
-    setText('ruleSl', String(sl));
-    setText('ruleTrail', String(trail));
-    setText('ruleInterval', String(interval));
+    const tp = val('defaultTakeProfit') || '0';
+    setText('ruleTp', (Number(tp) > 0 ? '+' : '') + tp);
+    setText('ruleSl', val('defaultStopLoss') || '0');
+    setText('ruleTrail', val('trailingStop') || '0');
+    document.querySelectorAll('[data-currency]').forEach(function (node) {
+      node.textContent = val('baseCurrency');
+    });
   }
 
   function setText(id, text) {
@@ -299,7 +385,7 @@
     if (node) node.textContent = text;
   }
 
-  ['defaultTakeProfit', 'defaultStopLoss', 'trailingStop', 'alertInterval'].forEach(function (id) {
+  ['defaultTakeProfit', 'defaultStopLoss', 'trailingStop', 'baseCurrency'].forEach(function (id) {
     const node = el(id);
     if (node) node.addEventListener('input', updateAlertSummary);
   });
@@ -311,8 +397,10 @@
   function cleanRuleDetail(part) {
     return part
       .replace(/Some\(([^)]*)\)/g, '$1')
-      .replace(/None%/g, 'off')
-      .replace(/None$/, 'off');
+      .replace(/None%?/g, t('off'))
+      .replace(/^TP\b/, t('Take profit'))
+      .replace(/^SL\b/, t('Stop loss'))
+      .replace(/^trailing\b/, t('Trailing stop'));
   }
 
   function renderAlerts(text) {
@@ -328,7 +416,7 @@
     if (!lines.length) {
       const empty = document.createElement('p');
       empty.className = 'alert-empty';
-      empty.textContent = 'No position alerts yet. Add a symbol below to attach the defaults above.';
+      empty.textContent = t('No position alerts yet. Add a symbol below.');
       host.appendChild(empty);
       return;
     }
@@ -357,8 +445,8 @@
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.className = 'btn btn-danger';
-      remove.textContent = 'Remove';
-      remove.setAttribute('aria-label', 'Remove alert for ' + symbol);
+      remove.textContent = t('Remove');
+      remove.setAttribute('aria-label', t('Remove alert for {symbol}', { symbol: symbol }));
       remove.addEventListener('click', function () { removeAlert(symbol); });
 
       row.appendChild(main);
@@ -377,7 +465,7 @@
       renderAlerts('');
       const host = el('positionAlerts');
       if (host && host.firstChild) host.firstChild.textContent =
-        'Could not load position alerts: ' + e.message;
+        t('Could not load position alerts: {error}', { error: e.message });
     } finally {
       alertBusy = false;
     }
@@ -385,11 +473,11 @@
 
   async function removeAlert(symbol) {
     try {
-      const text = await connector.invest_alerts({ action: 'remove', symbol: symbol });
-      notify(String(text || ('Removed alert for ' + symbol)));
+      await connector.invest_alerts({ action: 'remove', symbol: symbol });
+      notify(t('Alert removed for {symbol}', { symbol: symbol }));
       await loadAlerts();
     } catch (e) {
-      notify('Remove failed: ' + e.message, 'error');
+      notify(t('Remove failed: {error}', { error: e.message }), 'error');
     }
   }
 
@@ -399,101 +487,114 @@
       event.preventDefault();
       const symbol = val('alertSymbol').trim().toUpperCase();
       if (!symbol) {
-        notify('Enter a symbol first, e.g. AAPL.', 'error');
+        notify(t('Enter a symbol first, e.g. AAPL.'), 'error');
         return;
       }
       try {
-        const text = await connector.invest_alerts({
+        await connector.invest_alerts({
           action: 'set',
           symbol: symbol,
-          take_profit: val('defaultTakeProfit') || '500',
-          stop_loss: val('defaultStopLoss') || '-100',
+          take_profit: val('defaultTakeProfit') || undefined,
+          stop_loss: val('defaultStopLoss') || undefined,
           trailing_stop: val('trailingStop') || undefined,
         });
-        setVal('alertSymbol', '');
-        notify(String(text || ('Alert added for ' + symbol)));
+        el('alertSymbol').value = '';
+        notify(t('Alert added for {symbol}', { symbol: symbol }));
         await loadAlerts();
       } catch (e) {
-        notify('Add failed: ' + e.message, 'error');
+        notify(t('Add failed: {error}', { error: e.message }), 'error');
       }
     });
   }
 
-  /* -------------------------------------------------------------- load ----- */
+  /* -------------------------------------------------------------- fields --- */
+
+  // Field on the page -> setting in config.yaml. Every one is read by the engine.
+  const FIELDS = {
+    dataDir: 'general.data_dir',
+    logLevel: 'general.log_level',
+    baseCurrency: 'portfolio.base_currency',
+    cashReserve: 'portfolio.min_cash_reserve_pct',
+    defaultTakeProfit: 'alerts.default_take_profit',
+    defaultStopLoss: 'alerts.default_stop_loss',
+    trailingStop: 'risk.trailing_stop_pct',
+    newsHours: 'news.lookahead_hours',
+    newsSymbols: 'news.track_symbols',
+    defaultRiskProfile: 'pie_builder.default_risk_profile',
+    maxStocks: 'pie_builder.max_stocks',
+    preferredSectors: 'pie_builder.preferred_sectors',
+    excludedSymbols: 'pie_builder.excluded_symbols',
+    cacheTtl: 'market_data.cache_ttl_seconds',
+    lookbackDays: 'signals.lookback_days',
+    minSignalStrength: 'signals.min_signal_strength',
+    enableTechnical: 'signals.enable_technical',
+    maxPositionPct: 'risk.max_position_pct',
+    stopLossPct: 'risk.stop_loss_pct',
+    maxDailyTrades: 'risk.max_daily_trades',
+    maxDailyLoss: 'trading.max_daily_loss_pct',
+    minOrderValue: 'trading.min_order_value',
+    paperTrading: 'trading.paper_trading',
+  };
+  const LISTS = ['newsSymbols', 'preferredSectors', 'excludedSymbols'];
+
+  let loaded = {};
+
+  function readField(id) {
+    const node = el(id);
+    if (node.type === 'checkbox') return node.checked;
+    if (LISTS.indexOf(id) !== -1) {
+      return node.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    return node.type === 'number' ? node.valueAsNumber : node.value.trim();
+  }
+
+  function showField(id, value) {
+    const node = el(id);
+    if (value === undefined || value === null) return;
+    if (node.type === 'checkbox') node.checked = value === true;
+    else if (Array.isArray(value)) node.value = value.join(', ');
+    else if (typeof value !== 'object') {
+      // Keep a stored choice this page does not know.
+      if (node.tagName === 'SELECT' && !Array.from(node.options).some(function (o) { return o.value === String(value); })) {
+        node.add(new Option(String(value), String(value)));
+      }
+      node.value = value;
+    }
+  }
 
   function renderSettings(config) {
-    // --- General ---
-    setVal('dataDir', getByPath(config, 'general.data_dir'));
-    setVal('logLevel', getByPath(config, 'general.log_level'));
-    setVal('timezone', getByPath(config, 'general.timezone'));
-
-    // --- Alerts ---
-    setVal('defaultTakeProfit', getByPath(config, 'alerts.default_take_profit'));
-    setVal('defaultStopLoss', getByPath(config, 'alerts.default_stop_loss'));
-    setVal('alertInterval', getByPath(config, 'alerts.check_interval_minutes'));
-    setVal('trailingStop', getByPath(config, 'risk.trailing_stop_pct'));
+    loaded = config;
+    Object.keys(FIELDS).forEach(function (id) { showField(id, getByPath(config, FIELDS[id])); });
     updateAlertSummary();
+    updateLiveRow();
+  }
 
-    // --- News ---
-    setVal('newsHours', getByPath(config, 'news.lookahead_hours'));
-    setChecked('newsYahoo', getByPath(config, 'news.enabled_yahoo'));
-    setChecked('newsAlphaVantage', getByPath(config, 'news.enabled_alpha_vantage'));
-    setChecked('newsFinnhub', getByPath(config, 'news.enabled_finnhub'));
-    setList('newsSymbols', getByPath(config, 'news.track_symbols'));
+  // Switching safe mode off needs a second tick; the engine asks for it too.
+  function updateLiveRow() {
+    const leaving = !el('paperTrading').checked && getByPath(loaded, 'trading.paper_trading') !== false;
+    el('confirmLiveRow').hidden = !leaving;
+    if (!leaving) el('confirmLive').checked = false;
+  }
+  el('paperTrading').addEventListener('change', updateLiveRow);
 
-    // --- Pie ---
-    setVal('defaultRiskProfile', getByPath(config, 'pie_builder.default_risk_profile'));
-    setVal('maxStocks', getByPath(config, 'pie_builder.max_stocks'));
-    setList('preferredSectors', getByPath(config, 'pie_builder.preferred_sectors'));
-    setList('excludedSymbols', getByPath(config, 'pie_builder.excluded_symbols'));
-
-    // --- Advanced ---
-    setVal('primaryProvider', getByPath(config, 'market_data.primary_provider'));
-    setVal('cacheTtl', getByPath(config, 'market_data.cache_ttl_seconds'));
-    setVal('lookbackDays', getByPath(config, 'signals.lookback_days'));
-    setVal('minSignalStrength', getByPath(config, 'signals.min_signal_strength'));
-    setChecked('enableTechnical', getByPath(config, 'signals.enable_technical'));
-    setChecked('enableFundamental', getByPath(config, 'signals.enable_fundamental'));
-    setChecked('enableSentiment', getByPath(config, 'signals.enable_sentiment'));
-    setChecked('enableML', getByPath(config, 'signals.enable_ml'));
-    setVal('maxPositionPct', getByPath(config, 'risk.max_position_pct'));
-    setVal('maxSectorPct', getByPath(config, 'risk.max_sector_pct'));
-    setVal('stopLossPct', getByPath(config, 'risk.stop_loss_pct'));
-    setVal('maxDailyTrades', getByPath(config, 'risk.max_daily_trades'));
-    setChecked('paperTrading', getByPath(config, 'trading.paper_trading'));
-    setVal('minOrderValue', getByPath(config, 'trading.min_order_value'));
-    setVal('slippageBps', getByPath(config, 'trading.slippage_tolerance_bps'));
-    setChecked('multiRun', getByPath(config, 'reporting.multi_run_per_day'));
-    setVal('runSchedule', getByPath(config, 'reporting.run_schedule'));
+  function labelOf(node) {
+    return node.labels && node.labels[0] ? node.labels[0].textContent.trim() : node.id;
   }
 
   /* ---------------------------------------------------------- brokers --- */
 
-  // Named broker accounts kept in memory while the page is open; saved to
-  // config.yaml on Save. Multiple accounts per broker kind are supported
-  // (e.g. "Trading212 Demo" and "Trading212 Live").
+  // Named broker accounts kept in memory while the page is open. `was` is the
+  // stored name, so the engine can match a renamed account and keep its keys.
   let brokerAccounts = [];
   let selectedDefault = '';
 
   const KIND_LABELS = {
-    trading212: 'Trading212',
+    trading212: 'Trading 212',
     alpaca: 'Alpaca',
     ibkr: 'Interactive Brokers',
   };
   const T212_LIVE = 'https://live.trading212.com/api/v0';
   const T212_DEMO = 'https://demo.trading212.com/api/v0';
-
-  function defaultBaseUrl(kind) {
-    if (kind === 'trading212') return T212_LIVE;
-    if (kind === 'alpaca') return 'https://paper-api.alpaca.markets';
-    return '';
-  }
-
-  function maskValue(v) {
-    if (!v) return '';
-    const s = String(v);
-    return '••••' + s.slice(-4);
-  }
 
   function escapeHtml(text) {
     return String(text == null ? '' : text)
@@ -504,8 +605,8 @@
   }
 
   function uniqueAccountName(base) {
-    let n = brokerAccounts.length + 1;
-    let name = base + ' ' + n;
+    let n = 1;
+    let name = base;
     while (brokerAccounts.some(function (a) { return a.name === name; })) {
       n += 1;
       name = base + ' ' + n;
@@ -513,140 +614,63 @@
     return name;
   }
 
-  function newAccount(kind) {
-    const k = kind || 'trading212';
+  function newAccount() {
     return {
-      name: uniqueAccountName('Account'),
-      kind: k,
-      enabled: true,
-      api_key: undefined,
-      api_secret: undefined,
-      base_url: defaultBaseUrl(k),
-      demo: k !== 'ibkr',
-      host: '127.0.0.1',
-      port: 4002,
-      client_id: 1,
-      readonly: true,
-      timeout_seconds: 30,
-    };
-  }
-
-  function normalizeAccount(a) {
-    const kind = KIND_LABELS[a.kind] ? a.kind : 'trading212';
-    return {
-      name: String(a.name || KIND_LABELS[kind]),
-      kind: kind,
-      enabled: a.enabled !== false,
-      api_key: a.api_key || undefined,
-      api_secret: a.api_secret || undefined,
-      base_url: a.base_url || defaultBaseUrl(kind),
-      demo: a.demo !== undefined ? !!a.demo : (a.paper !== undefined ? !!a.paper : kind !== 'ibkr'),
-      host: a.host || '127.0.0.1',
-      port: Number(a.port) || 4002,
-      client_id: Number(a.client_id) || 1,
-      readonly: a.readonly !== false,
-      timeout_seconds: Number(a.timeout_seconds) || 30,
-    };
-  }
-
-  // Historic config.yaml shape: broker.{default, trading212, alpaca, ibkr}.
-  function legacyAccounts(broker) {
-    const out = [];
-    const t = broker.trading212;
-    if (t) out.push(normalizeAccount({
-      name: 'Trading212',
+      name: uniqueAccountName('Trading 212'),
       kind: 'trading212',
-      enabled: !!t.api_key || t.enabled === true,
-      api_key: t.api_key,
-      api_secret: t.api_secret,
-      base_url: t.base_url,
-      demo: !!t.demo,
-      timeout_seconds: t.timeout_seconds || 30,
-    }));
-    const al = broker.alpaca;
-    if (al) out.push(normalizeAccount({
-      name: 'Alpaca',
-      kind: 'alpaca',
-      enabled: !!al.api_key || al.enabled === true,
-      api_key: al.api_key,
-      api_secret: al.api_secret,
-      base_url: al.base_url,
-      demo: al.paper !== undefined ? !!al.paper : !!al.demo,
-    }));
-    const ib = broker.ibkr;
-    if (ib) out.push(normalizeAccount({
-      name: 'IBKR',
-      kind: 'ibkr',
-      enabled: ib.enabled !== false,
-      host: ib.host,
-      port: ib.port,
-      client_id: ib.client_id,
-      readonly: ib.readonly !== false,
-    }));
-    return out;
+      enabled: true,
+      demo: true,
+      base_url: T212_DEMO,
+      readonly: true,
+    };
   }
 
   function statusLabel(a) {
-    if (!a.enabled) return 'Disabled';
-    if (a.kind === 'ibkr') return 'Enabled';
-    return a.demo ? (a.kind === 'alpaca' ? 'Paper' : 'Demo') : 'Live';
+    if (a.kind !== 'trading212') return t('Not supported');
+    if (!a.enabled) return t('Off');
+    return a.demo ? t('Practice') : t('Real money');
   }
 
   function accountCardHtml(idx, a) {
-    const isIbkr = a.kind === 'ibkr';
-    const disabledDelete = brokerAccounts.length <= 1;
+    const supported = a.kind === 'trading212';
     const selected = a.name === selectedDefault;
     const id = function (field) { return 'acc-' + idx + '-' + field; };
     const initial = (a.name || '?').trim().charAt(0).toUpperCase() || '?';
-    const demoLabel = a.kind === 'alpaca' ? 'Paper trading' : 'Demo / paper trading mode';
+    const keyField = function (field, label) {
+      return '<div class="field">' +
+        '<label for="' + id(field) + '">' + escapeHtml(t(label)) + '</label>' +
+        '<input id="' + id(field) + '" class="acc-input" data-field="' + field + '" type="password" placeholder="' +
+        escapeHtml(a[field] ? t('Stored. Type to replace.') : t('Not set')) + '" autocomplete="off">' +
+        '</div>';
+    };
     return (
       '<article class="broker-card' + (selected ? ' is-default' : '') + '" data-idx="' + idx + '">' +
         '<div class="broker-top">' +
           '<span class="broker-avatar" aria-hidden="true">' + escapeHtml(initial) + '</span>' +
           '<div class="broker-main">' +
-            '<label class="sr-only" for="' + id('name') + '">Account name</label>' +
+            '<label class="sr-only" for="' + id('name') + '">' + escapeHtml(t('Account name')) + '</label>' +
             '<input id="' + id('name') + '" class="acc-input broker-name-input" data-field="name" type="text" value="' + escapeHtml(a.name) + '" autocomplete="off" spellcheck="false">' +
             '<div class="broker-meta">' +
-              '<label class="sr-only" for="' + id('kind') + '">Broker type</label>' +
-              '<select id="' + id('kind') + '" class="acc-input kind-select" data-field="kind">' +
-                '<option value="trading212"' + (a.kind === 'trading212' ? ' selected' : '') + '>Trading212</option>' +
-                '<option value="alpaca"' + (a.kind === 'alpaca' ? ' selected' : '') + '>Alpaca</option>' +
-                '<option value="ibkr"' + (a.kind === 'ibkr' ? ' selected' : '') + '>Interactive Brokers</option>' +
-              '</select>' +
-              '<span class="badge" data-badge>' + statusLabel(a) + '</span>' +
+              '<span>' + escapeHtml(KIND_LABELS[a.kind] || a.kind) + '</span>' +
+              '<span class="badge" data-badge>' + escapeHtml(statusLabel(a)) + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="broker-actions">' +
-            '<label class="toggle" title="Enable account">' +
-              '<input id="' + id('enabled') + '" type="checkbox" class="acc-input" data-field="enabled" aria-label="Enable account ' + escapeHtml(a.name) + '"' + (a.enabled ? ' checked' : '') + '>' +
+            '<label class="toggle">' +
+              '<input id="' + id('enabled') + '" type="checkbox" class="acc-input" data-field="enabled" aria-label="' + escapeHtml(t('Use account {name}', { name: a.name })) + '"' + (a.enabled ? ' checked' : '') + '>' +
               '<span class="toggle-slider"></span>' +
             '</label>' +
-            '<button class="btn btn-danger btn-sm" type="button" data-action="delete-account" data-idx="' + idx + '"' + (disabledDelete ? ' disabled' : '') + '>Remove</button>' +
+            '<button class="btn btn-danger btn-sm" type="button" data-action="delete-account" data-idx="' + idx + '"' + (brokerAccounts.length <= 1 ? ' disabled' : '') + '>' + escapeHtml(t('Remove')) + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="broker-fields"' + (a.enabled ? '' : ' hidden') + '>' +
-          '<div class="field">' +
-            '<label for="' + id('api_key') + '">API key</label>' +
-            '<input id="' + id('api_key') + '" class="acc-input" data-field="api_key" type="password" placeholder="' + (a.api_key ? escapeHtml(maskValue(a.api_key)) : 'Not set') + '" autocomplete="off">' +
-          '</div>' +
-          '<div class="field">' +
-            '<label for="' + id('api_secret') + '">API secret</label>' +
-            '<input id="' + id('api_secret') + '" class="acc-input" data-field="api_secret" type="password" placeholder="' + (a.api_secret ? escapeHtml(maskValue(a.api_secret)) : 'Not set') + '" autocomplete="off">' +
-          '</div>' +
-          '<div class="field field-wide">' +
-            '<label for="' + id('base_url') + '">Base URL</label>' +
-            '<input id="' + id('base_url') + '" class="acc-input" data-field="base_url" type="text" value="' + escapeHtml(a.base_url) + '" autocomplete="off">' +
-          '</div>' +
-          (isIbkr
-            ? '<div class="field"><label for="' + id('host') + '">Host</label><input id="' + id('host') + '" class="acc-input" data-field="host" type="text" value="' + escapeHtml(a.host) + '" autocomplete="off"></div>' +
-              '<div class="field"><label for="' + id('port') + '">Port</label><input id="' + id('port') + '" class="acc-input" data-field="port" type="number" value="' + a.port + '"></div>' +
-              '<div class="field"><label for="' + id('client_id') + '">Client ID</label><input id="' + id('client_id') + '" class="acc-input" data-field="client_id" type="number" value="' + a.client_id + '"></div>' +
-              '<label class="checkbox-group"><input id="' + id('readonly') + '" type="checkbox" class="acc-input" data-field="readonly"' + (a.readonly ? ' checked' : '') + '> Read-only mode</label>'
-            : '<label class="checkbox-group"><input id="' + id('demo') + '" type="checkbox" class="acc-input" data-field="demo"' + (a.demo ? ' checked' : '') + '> ' + demoLabel + '</label>') +
+          (supported
+            ? keyField('api_key', 'API key') + keyField('api_secret', 'API secret') +
+              '<label class="checkbox-group"><input id="' + id('demo') + '" type="checkbox" class="acc-input" data-field="demo"' + (a.demo ? ' checked' : '') + '> ' + escapeHtml(t('Practice account')) + '</label>'
+            : '<p class="help-text field-wide">' + escapeHtml(t('Invest cannot read this broker yet. The account stays in the file.')) + '</p>') +
         '</div>' +
         '<div class="broker-foot">' +
-          '<label class="radio-pill"><input type="radio" name="acc-default" value="' + escapeHtml(a.name) + '"' + (selected ? ' checked' : '') + '><span>Default account</span></label>' +
-          '<span class="help-text">Used for portfolio sync and orders unless another account is named.</span>' +
+          '<label class="radio-pill"><input type="radio" name="acc-default" value="' + escapeHtml(a.name) + '"' + (selected ? ' checked' : '') + '><span>' + escapeHtml(t('Main account')) + '</span></label>' +
         '</div>' +
       '</article>'
     );
@@ -655,15 +679,15 @@
   function updateBrokerSummary() {
     const host = el('brokerSummary');
     if (!host) return;
-    const enabled = brokerAccounts.filter(function (a) { return a.enabled; }).length;
-    host.textContent = brokerAccounts.length + (brokerAccounts.length === 1 ? ' account' : ' accounts') +
-      ' · ' + enabled + ' enabled · default: ' + (selectedDefault || '—');
+    host.textContent = t('Accounts: {all}, in use: {on}, main: {main}', {
+      all: brokerAccounts.length,
+      on: brokerAccounts.filter(function (a) { return a.enabled; }).length,
+      main: selectedDefault || '–',
+    });
   }
 
   function renderBrokersFromState() {
-    const host = el('brokerCards');
-    if (!host) return;
-    host.innerHTML = brokerAccounts.map(function (a, idx) {
+    el('brokerCards').innerHTML = brokerAccounts.map(function (a, idx) {
       return accountCardHtml(idx, a);
     }).join('');
     updateBrokerSummary();
@@ -671,279 +695,186 @@
 
   function updateSelectedDefault(name) {
     selectedDefault = name;
-    const host = el('brokerCards');
-    if (!host) return;
-    host.querySelectorAll('.broker-card').forEach(function (card) {
-      const idx = Number(card.dataset.idx);
-      const a = brokerAccounts[idx];
+    el('brokerCards').querySelectorAll('.broker-card').forEach(function (card) {
+      const a = brokerAccounts[Number(card.dataset.idx)];
       card.classList.toggle('is-default', !!a && a.name === name);
-      const radio = card.querySelector('input[name="acc-default"]');
-      if (radio) {
-        radio.checked = !!a && a.name === name;
-        radio.value = a ? a.name : radio.value;
-      }
     });
     updateBrokerSummary();
   }
 
   function renderBrokers(config) {
-    const broker = config && config.broker;
-    let list = null;
-    if (broker && Array.isArray(broker.accounts)) {
-      list = broker.accounts.map(normalizeAccount);
-    } else if (broker && (broker.trading212 || broker.alpaca || broker.ibkr)) {
-      list = legacyAccounts(broker);
-    }
-    brokerAccounts = list && list.length ? list : [newAccount('trading212')];
-    selectedDefault = (broker && broker.default) || '';
-    if (!brokerAccounts.some(function (a) { return a.name === selectedDefault; })) {
-      const legacyMap = { trading212: 'Trading212', alpaca: 'Alpaca', ibkr: 'IBKR' };
-      const mapped = legacyMap[selectedDefault];
-      selectedDefault = (mapped && brokerAccounts.some(function (a) { return a.name === mapped; }))
-        ? mapped
-        : brokerAccounts[0].name;
-    }
+    const broker = config.broker || {};
+    brokerAccounts = (Array.isArray(broker.accounts) ? broker.accounts : []).map(function (a) {
+      return Object.assign({}, a, { name: String(a.name), was: a.name });
+    });
+    if (!brokerAccounts.length) brokerAccounts = [newAccount()];
+    selectedDefault = brokerAccounts.some(function (a) { return a.name === broker.default; })
+      ? broker.default
+      : brokerAccounts[0].name;
     renderBrokersFromState();
+    savedBrokers = JSON.stringify(gatherBrokers());
   }
 
-  const brokerCards = el('brokerCards');
-  if (brokerCards) {
-    brokerCards.addEventListener('input', function (event) {
-      const target = event.target;
-      if (!target.classList.contains('acc-input')) return;
-      const card = target.closest('.broker-card');
-      if (!card) return;
-      const idx = Number(card.dataset.idx);
-      const a = brokerAccounts[idx];
-      if (!a) return;
-      const field = target.dataset.field;
-      if (field === 'name') {
-        const trimmed = target.value.trim();
-        if (!trimmed) return;
-        a.name = trimmed;
-        const avatar = card.querySelector('.broker-avatar');
-        if (avatar) avatar.textContent = trimmed.charAt(0).toUpperCase();
-        const radio = card.querySelector('input[name="acc-default"]');
-        if (radio) {
-          radio.value = trimmed;
-          if (radio.checked) selectedDefault = trimmed;
-        }
-        const toggle = card.querySelector('[data-field="enabled"]');
-        if (toggle) toggle.setAttribute('aria-label', 'Enable account ' + trimmed);
-        updateBrokerSummary();
-        return;
-      }
-      if (field === 'api_key' || field === 'api_secret') {
-        if (target.value.trim()) a[field] = target.value.trim();
-        return;
-      }
-      if (field === 'base_url' || field === 'host') {
-        a[field] = target.value.trim();
-        return;
-      }
-      if (field === 'port' || field === 'client_id') {
-        a[field] = target.value ? parseInt(target.value, 10) : (field === 'port' ? 4002 : 1);
-      }
-    });
+  let savedBrokers = '';
 
-    brokerCards.addEventListener('change', function (event) {
-      const target = event.target;
-      if (target.name === 'acc-default') {
-        updateSelectedDefault(target.value);
-        return;
-      }
-      if (!target.classList.contains('acc-input')) return;
-      const card = target.closest('.broker-card');
-      if (!card) return;
-      const idx = Number(card.dataset.idx);
-      const a = brokerAccounts[idx];
-      if (!a) return;
-      const field = target.dataset.field;
-      const badge = card.querySelector('[data-badge]');
-      if (field === 'kind') {
-        a.kind = target.value;
-        a.base_url = defaultBaseUrl(a.kind);
-        if (a.kind === 'ibkr') a.demo = false;
-        renderBrokersFromState();
-        return;
-      }
-      if (field === 'enabled') {
-        a.enabled = target.checked;
-        const fields = card.querySelector('.broker-fields');
-        if (fields) fields.hidden = !a.enabled;
-        if (badge) badge.textContent = statusLabel(a);
-        updateBrokerSummary();
-        return;
-      }
-      if (field === 'demo') {
-        a.demo = target.checked;
+  // Only what this page edits; the engine keeps every other key of an account.
+  function gatherBrokers() {
+    return {
+      default: selectedDefault,
+      accounts: brokerAccounts.map(function (a) {
+        const out = { was: a.was, name: a.name.trim(), kind: a.kind, enabled: a.enabled };
         if (a.kind === 'trading212') {
-          const urlInput = card.querySelector('[data-field="base_url"]');
-          if (urlInput) {
-            const current = urlInput.value.trim().replace(/\/+$/, '');
-            if (a.demo && current === T212_LIVE) {
-              a.base_url = T212_DEMO;
-              urlInput.value = T212_DEMO;
-            }
-            if (!a.demo && current === T212_DEMO) {
-              a.base_url = T212_LIVE;
-              urlInput.value = T212_LIVE;
-            }
-          }
+          out.demo = a.demo;
+          out.base_url = a.base_url;
         }
-        if (badge) badge.textContent = statusLabel(a);
-        return;
-      }
-      if (field === 'readonly') {
-        a.readonly = target.checked;
-      }
-    });
-
-    brokerCards.addEventListener('click', function (event) {
-      const btn = event.target.closest('[data-action="delete-account"]');
-      if (!btn) return;
-      const idx = Number(btn.dataset.idx);
-      if (brokerAccounts.length <= 1) {
-        notify('At least one account must remain.', 'error');
-        return;
-      }
-      const removed = brokerAccounts[idx];
-      brokerAccounts.splice(idx, 1);
-      if (removed && removed.name === selectedDefault) {
-        selectedDefault = brokerAccounts[0] ? brokerAccounts[0].name : '';
-      }
-      renderBrokersFromState();
-      notify('Account removed. Save to keep the change.');
-    });
-
-    el('btn-add-account').addEventListener('click', function () {
-      brokerAccounts.push(newAccount('trading212'));
-      renderBrokersFromState();
-      const host = el('brokerCards');
-      const cards = host ? host.querySelectorAll('.broker-name-input') : [];
-      const last = cards[cards.length - 1];
-      if (last) {
-        last.focus();
-        last.select();
-      }
-    });
+        if (a.was === undefined) out.readonly = true;
+        if (a.new_key) out.api_key = a.new_key;
+        if (a.new_secret) out.api_secret = a.new_secret;
+        return out;
+      }),
+    };
   }
+
+  function accountOf(target) {
+    const card = target.closest('.broker-card');
+    const account = card && brokerAccounts[Number(card.dataset.idx)];
+    return account && target.classList.contains('acc-input') ? { card: card, a: account } : null;
+  }
+
+  el('brokerCards').addEventListener('input', function (event) {
+    const target = event.target;
+    const found = accountOf(target);
+    if (!found) return;
+    const a = found.a;
+    const field = target.dataset.field;
+    if (field === 'name') {
+      const name = target.value.trim();
+      if (selectedDefault === a.name) selectedDefault = name;
+      a.name = name;
+      found.card.querySelector('.broker-avatar').textContent = name.charAt(0).toUpperCase() || '?';
+      found.card.querySelector('input[name="acc-default"]').value = name;
+      found.card.querySelector('[data-field="enabled"]')
+        .setAttribute('aria-label', t('Use account {name}', { name: name }));
+      updateBrokerSummary();
+    }
+    if (field === 'api_key') a.new_key = target.value.trim();
+    if (field === 'api_secret') a.new_secret = target.value.trim();
+  });
+
+  el('brokerCards').addEventListener('change', function (event) {
+    const target = event.target;
+    if (target.name === 'acc-default') {
+      updateSelectedDefault(target.value);
+      return;
+    }
+    const found = accountOf(target);
+    if (!found) return;
+    const a = found.a;
+    if (target.dataset.field === 'enabled') {
+      a.enabled = target.checked;
+      found.card.querySelector('.broker-fields').hidden = !a.enabled;
+    }
+    if (target.dataset.field === 'demo') {
+      a.demo = target.checked;
+      a.base_url = a.demo ? T212_DEMO : T212_LIVE;
+    }
+    found.card.querySelector('[data-badge]').textContent = statusLabel(a);
+    updateBrokerSummary();
+  });
+
+  el('brokerCards').addEventListener('click', function (event) {
+    const btn = event.target.closest('[data-action="delete-account"]');
+    if (!btn) return;
+    const removed = brokerAccounts.splice(Number(btn.dataset.idx), 1)[0];
+    if (removed.name === selectedDefault) selectedDefault = brokerAccounts[0].name;
+    renderBrokersFromState();
+    notify(t('Account removed. Save to keep the change.'));
+  });
+
+  el('btn-add-account').addEventListener('click', function () {
+    brokerAccounts.push(newAccount());
+    renderBrokersFromState();
+    const names = el('brokerCards').querySelectorAll('.broker-name-input');
+    names[names.length - 1].focus();
+    names[names.length - 1].select();
+  });
+
+  /* ------------------------------------------------------- load and save --- */
+
+  let ready = false;
 
   async function loadSettings() {
     let config;
     try {
       config = await connector.config_read();
     } catch (e) {
-      notify('Could not read config: ' + e.message, 'error');
-      return;
+      notify(t('Could not read the settings: {error}', { error: e.message }), 'error');
+      return false;
     }
     renderSettings(config);
     renderBrokers(config);
+    ready = true;
+    return true;
   }
 
-  /* ----------------------------------------------------------- alert summary --- */
-
-  /* -------------------------------------------------------------- save ----- */
-
-  function gatherConfig(existing) {
-    const cfg = deepMerge(JSON.parse(JSON.stringify(existing || {})), {});
-
-    // --- General ---
-    setByPath(cfg, 'general.data_dir', val('dataDir'));
-    setByPath(cfg, 'general.log_level', val('logLevel'));
-    setByPath(cfg, 'general.timezone', val('timezone'));
-
-    // --- Brokers (named accounts) ---
-    const accounts = brokerAccounts.map(function (a) {
-      return {
-        name: String(a.name || '').trim(),
-        kind: a.kind,
-        enabled: a.enabled,
-        api_key: a.api_key || undefined,
-        api_secret: a.api_secret || undefined,
-        base_url: a.base_url,
-        demo: a.demo,
-        host: a.host,
-        port: a.port,
-        client_id: a.client_id,
-        readonly: a.readonly,
-        timeout_seconds: a.timeout_seconds || 30,
-      };
+  function gatherChanges() {
+    const changes = {};
+    Object.keys(FIELDS).forEach(function (id) {
+      const value = readField(id);
+      const before = getByPath(loaded, FIELDS[id]);
+      if (JSON.stringify(value) !== JSON.stringify(before)) setByPath(changes, FIELDS[id], value);
     });
-    setByPath(cfg, 'broker.default', selectedDefault || (accounts[0] && accounts[0].name) || '');
-    setByPath(cfg, 'broker.accounts', accounts);
-
-    // --- Alerts ---
-    setByPath(cfg, 'alerts.default_take_profit', numberOr('defaultTakeProfit', 500));
-    setByPath(cfg, 'alerts.default_stop_loss', numberOr('defaultStopLoss', -100));
-    setByPath(cfg, 'alerts.check_interval_minutes', intOr('alertInterval', 15));
-    setByPath(cfg, 'risk.trailing_stop_pct', numberOr('trailingStop', 5));
-
-    // --- News ---
-    setByPath(cfg, 'news.lookahead_hours', intOr('newsHours', 28));
-    setByPath(cfg, 'news.enabled_yahoo', checked('newsYahoo'));
-    setByPath(cfg, 'news.enabled_alpha_vantage', checked('newsAlphaVantage'));
-    setByPath(cfg, 'news.enabled_finnhub', checked('newsFinnhub'));
-    setByPath(cfg, 'news.track_symbols', commaList('newsSymbols'));
-
-    // --- Pie ---
-    setByPath(cfg, 'pie_builder.default_risk_profile', val('defaultRiskProfile'));
-    setByPath(cfg, 'pie_builder.max_stocks', intOr('maxStocks', 20));
-    setByPath(cfg, 'pie_builder.preferred_sectors', commaList('preferredSectors'));
-    setByPath(cfg, 'pie_builder.excluded_symbols', commaList('excludedSymbols'));
-
-    // --- Advanced ---
-    setByPath(cfg, 'market_data.primary_provider', val('primaryProvider'));
-    setByPath(cfg, 'market_data.cache_ttl_seconds', intOr('cacheTtl', 300));
-    setByPath(cfg, 'signals.lookback_days', intOr('lookbackDays', 252));
-    setByPath(cfg, 'signals.min_signal_strength', numberOr('minSignalStrength', 0.3));
-    setByPath(cfg, 'signals.enable_technical', checked('enableTechnical'));
-    setByPath(cfg, 'signals.enable_fundamental', checked('enableFundamental'));
-    setByPath(cfg, 'signals.enable_sentiment', checked('enableSentiment'));
-    setByPath(cfg, 'signals.enable_ml', checked('enableML'));
-    setByPath(cfg, 'risk.max_position_pct', numberOr('maxPositionPct', 10));
-    setByPath(cfg, 'risk.max_sector_pct', numberOr('maxSectorPct', 25));
-    setByPath(cfg, 'risk.stop_loss_pct', numberOr('stopLossPct', 8));
-    setByPath(cfg, 'risk.max_daily_trades', intOr('maxDailyTrades', 10));
-    setByPath(cfg, 'trading.paper_trading', checked('paperTrading'));
-    setByPath(cfg, 'trading.min_order_value', numberOr('minOrderValue', 10));
-    setByPath(cfg, 'trading.slippage_tolerance_bps', intOr('slippageBps', 10));
-    setByPath(cfg, 'reporting.multi_run_per_day', checked('multiRun'));
-    setByPath(cfg, 'reporting.run_schedule', val('runSchedule'));
-
-    return cfg;
+    const brokers = gatherBrokers();
+    if (JSON.stringify(brokers) !== savedBrokers) changes.broker = brokers;
+    return changes;
   }
 
   function validateBrokerAccounts() {
     const seen = new Set();
     for (const a of brokerAccounts) {
-      const name = String(a.name || '').trim();
-      if (!name) return 'Every broker account needs a name.';
-      if (seen.has(name)) return 'Broker account names must be unique: ' + name;
-      seen.add(name);
+      if (!a.name) return t('Every broker account needs a name.');
+      if (seen.has(a.name)) return t('Broker account names must be unique: {name}', { name: a.name });
+      seen.add(a.name);
     }
     return null;
   }
 
+  function showInvalidField() {
+    const node = Object.keys(FIELDS).map(el).find(function (n) {
+      return !n.checkValidity() || (n.type === 'number' && n.value === '');
+    });
+    if (!node) return false;
+    activateTab(node.closest('.tab-content').id.slice(4));
+    node.focus();
+    notify(t('Check this value: {field}', { field: labelOf(node) }), 'error');
+    return true;
+  }
+
   async function saveAll() {
+    // Never save over settings the page has not read.
+    if (!ready && !(await loadSettings())) return;
+    if (showInvalidField()) return;
     const problem = validateBrokerAccounts();
     if (problem) {
       notify(problem, 'error');
       return;
     }
-    let existing;
-    try {
-      existing = await connector.config_read();
-    } catch (e) {
-      notify('Could not read current config: ' + e.message, 'error');
+    if (!el('confirmLiveRow').hidden && !el('confirmLive').checked) {
+      activateTab('advanced');
+      el('confirmLive').focus();
+      notify(t('Confirm that safe mode should be off.'), 'error');
       return;
     }
-    const next = gatherConfig(existing);
     try {
-      await connector.config_write(next);
-      notify('Saved to config.yaml.');
+      const config = await connector.config_write({
+        config: gatherChanges(),
+        confirm_live: el('confirmLive').checked,
+      });
+      renderSettings(config);
+      renderBrokers(config);
+      notify(t('Settings saved.'));
     } catch (e) {
-      notify('Save failed: ' + e.message, 'error');
+      notify(t('Save failed: {error}', { error: e.message }), 'error');
     }
   }
 
@@ -955,13 +886,13 @@
       const result = await connector.invest_status();
       if (status) {
         status.className = 'status ok';
-        status.textContent = 'Engine connected';
+        status.textContent = t('Engine connected');
       }
       return result;
     } catch (e) {
       if (status) {
         status.className = 'status error';
-        status.textContent = 'Engine not reachable: ' + e.message;
+        status.textContent = t('Engine not reachable: {error}', { error: e.message });
       }
       return null;
     }
@@ -978,19 +909,23 @@
       const status = el('engineStatus');
       if (status) {
         status.className = 'status ok';
-        status.textContent = 'Engine connected';
+        status.textContent = t('Engine connected');
       }
-      notify('Engine is reachable.');
+      notify(t('Engine is reachable.'));
     } catch (e) {
       if (detail) {
         detail.hidden = false;
         detail.textContent = e.message;
       }
-      notify('Health check failed: ' + e.message, 'error');
+      notify(t('Health check failed: {error}', { error: e.message }), 'error');
     }
   }
 
   async function testAllBrokers() {
+    if (JSON.stringify(gatherBrokers()) !== savedBrokers) {
+      notify(t('Save the changes first.'), 'error');
+      return;
+    }
     const lines = [];
     let failed = 0;
     for (const a of brokerAccounts) {
@@ -999,23 +934,21 @@
         lines.push(a.name + ': ' + (await connector.invest_broker_sync({ account: a.name })));
       } catch (e) {
         failed += 1;
-        lines.push(a.name + ': failed — ' + e.message);
+        lines.push(a.name + ': ' + e.message);
       }
     }
     const out = el('brokerTestOutput');
     if (out) {
       out.hidden = false;
-      out.textContent = lines.length ? lines.join('\n') : 'No broker is enabled.';
+      out.textContent = lines.length ? lines.join('\n') : t('No account is switched on.');
     }
-    if (!lines.length) notify('Enable at least one broker to test it.', 'error');
-    else if (failed) notify('Broker check found ' + failed + ' problem' + (failed > 1 ? 's' : '') + '.', 'error');
-    else notify('Broker check finished.');
+    if (!lines.length) notify(t('Switch on at least one account.'), 'error');
+    else if (failed) notify(t('Accounts that failed: {count}', { count: failed }), 'error');
+    else notify(t('Accounts checked.'));
   }
 
   async function resetToDefaults() {
-    await loadSettings();
-    updateAlertSummary();
-    notify('Reloaded from config.yaml. Save to keep changes.');
+    if (await loadSettings()) notify(t('Unsaved changes discarded.'));
   }
 
   /* -------------------------------------------------------------- bindings --- */

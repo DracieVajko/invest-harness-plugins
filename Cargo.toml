@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["DracieVajko"]
@@ -24,25 +24,17 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util
 tracing = { version = "0.1", features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "chrono"] }
 clap = { version = "4", features = ["derive", "env"] }
-config = { version = "0.14", features = ["yaml", "toml"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 
 # HTTP/Networking
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream", "multipart", "gzip"] }
 
-# Data processing
-
-# Database
 dirs = "5"
 num-traits = "0.2"
 rust_decimal = { version = "1", features = ["serde"] }
 
 # MCP
 async-trait = "0.1"
-
-# Cindy plugin bridge
-
-# File watching
 
 [profile.release]
 opt-level = 3
@@ -52,4 +44,4 @@ strip = true
 
 [profile.dev]
 opt-level = 0
-debug = true
+debug = "line-tables-only"

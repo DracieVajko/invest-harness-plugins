@@ -8,7 +8,7 @@
     "test:ui:smoke": "playwright test --grep @smoke --project=chromium",
     "test:ui:a11y": "playwright test --grep @a11y",
     "test:ui:visual": "playwright test --grep @visual --project=chromium",
-    "test:ui:visual:update": "playwright test --grep @visual --project=chromium --update-snapshots",
+    "test:ui:visual:update": "playwright test --grep @visual --project=chromium --update-snapshots=all",
     "test:ui:security": "playwright test --grep @security"
   },
   "devDependencies": {

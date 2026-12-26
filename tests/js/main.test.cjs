@@ -15,6 +15,7 @@ function loadMain(requestImpl) {
     sent: [],
     channels: [],
     calls: [],
+    params: [],
   };
 
   class FakeBroadcastChannel {
@@ -54,6 +55,7 @@ function loadMain(requestImpl) {
       node: {
         request: async (req) => {
           env.calls.push(req.method);
+          env.params.push(req.params);
           return requestImpl(req);
         },
       },
@@ -119,7 +121,7 @@ test('settings page bridge can still read and write config directly', async () =
         result: { ok: true, config: { general: { log_level: 'INFO' } } },
       };
     }
-    return { ok: true, result: { ok: true } };
+    return { ok: true, result: { ok: true, config: { general: { log_level: 'DEBUG' } } } };
   });
 
   const channel = env.channels.find((c) => c.name === 'invest-connector');
@@ -138,12 +140,13 @@ test('settings page bridge can still read and write config directly', async () =
       type: 'settings-request',
       reqId: 'r2',
       action: 'config_write',
-      args: { general: { log_level: 'DEBUG' } },
+      args: { config: { general: { log_level: 'DEBUG' } }, confirm_live: false },
     },
   });
   const writeReply = channel.posted.find((m) => m.reqId === 'r2');
   assert.equal(writeReply.type, 'settings-response');
   assert.equal(writeReply.ok, true);
+  assert.equal(writeReply.config.general.log_level, 'DEBUG');
   assert.deepEqual(env.calls, ['config_read', 'config_write']);
 });
 
@@ -157,12 +160,13 @@ test('re-posted settings request is answered from cache, not executed twice', as
     reqId: 'r1',
     session: 'page-A',
     action: 'broker',
-    args: { broker: 'all' },
+    args: { account: 'Savings' },
   };
   await channel.onmessage({ data: request });
   await channel.onmessage({ data: request });
   await channel.onmessage({ data: { ...request } });
   assert.deepEqual(env.calls, ['invest_broker_sync']);
+  assert.equal(env.params[0].account, 'Savings', 'only the chosen account is synced');
   const replies = channel.posted.filter((m) => m.reqId === 'r1');
   assert.equal(replies.length, 3);
   assert.ok(replies.every((r) => r.type === 'settings-response' && r.ok === true));

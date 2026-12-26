@@ -12,7 +12,7 @@ chrono = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-config = { workspace = true }
+serde_yaml = { workspace = true }
 uuid = { workspace = true }
 reqwest = { workspace = true }
 async-trait = { workspace = true }
@@ -24,6 +24,5 @@ rust_decimal = { workspace = true }
 urlencoding = "2.1"
 
 [dev-dependencies]
-serde_yaml = { workspace = true }
 wiremock = "0.6"
 rust_decimal_macros = "1.36"

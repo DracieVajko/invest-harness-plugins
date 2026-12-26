@@ -16,18 +16,14 @@ export const SELECTORS = {
   positionAlerts: '#positionAlerts',
   alertForm: '#alertForm',
 
-  // Inputs referenced by more than one spec.
-  brokerEnabledToggle: (broker) => `#${broker}Enabled`,
-  brokerFields: (broker) => `#${broker}Fields`,
 };
 
 export const DEFAULT_FIELDS = {
   dataDir: 'dataDir',
   logLevel: 'logLevel',
-  timezone: 'timezone',
+  baseCurrency: 'baseCurrency',
   defaultTakeProfit: 'defaultTakeProfit',
   defaultStopLoss: 'defaultStopLoss',
   trailingStop: 'trailingStop',
-  alertInterval: 'alertInterval',
   alertSymbol: 'alertSymbol',
 };

@@ -19,14 +19,14 @@ test.describe('settings security probes', () => {
       page.on('pageerror', (error) => pageErrors.push(error.message));
 
       const config = cloneConfig({
-        general: { timezone: HTML_PAYLOAD, data_dir: SVG_PAYLOAD },
+        general: { log_level: HTML_PAYLOAD, data_dir: SVG_PAYLOAD },
         news: { track_symbols: [SCRIPT_PAYLOAD, HTML_PAYLOAD] },
         pie_builder: { preferred_sectors: [HTML_PAYLOAD], excluded_symbols: [SVG_PAYLOAD] },
         broker: {
           default: 'Trading212',
           accounts: [
             {
-              name: 'Trading212',
+              name: HTML_PAYLOAD,
               kind: 'trading212',
               enabled: true,
               api_key: HTML_PAYLOAD,
@@ -59,13 +59,16 @@ test.describe('settings security probes', () => {
       for (const tab of TAB_NAMES) await ui.openTab(tab);
       await ui.openTab('alerts');
       await expect(page.locator(SELECTORS.positionAlerts)).toContainText('<svg onload=');
-      await expect(ui.field('timezone')).toHaveValue(HTML_PAYLOAD);
+      await expect(ui.field('logLevel')).toHaveValue(HTML_PAYLOAD);
+      await expect(ui.field('dataDir')).toHaveValue(SVG_PAYLOAD);
       await expect(ui.field('newsSymbols')).toHaveValue(`${SCRIPT_PAYLOAD}, ${HTML_PAYLOAD}`);
       const card = page.locator('.broker-card').first();
-      // Secrets are never written into DOM values: only a masked hint is shown.
+      // Secrets are never written into DOM values: only a hint is shown.
       await expect(card.locator('[data-field="api_key"]')).toHaveValue('');
       await expect(card.locator('[data-field="api_secret"]')).toHaveValue('');
-      await expect(card.locator('[data-field="api_key"]')).toHaveAttribute('placeholder', /^••••/);
+      await expect(card.locator('[data-field="api_key"]')).toHaveAttribute('placeholder', 'Stored. Type to replace.');
+      await expect(card.locator('[data-field="name"]')).toHaveValue(HTML_PAYLOAD);
+      await expect(page.locator('#brokerSummary')).toContainText('<img src=x');
 
       const state = await page.evaluate(() => ({
         xss: window.__xss,

@@ -7,6 +7,7 @@
 //! `invest init`), requests must send `Authorization: Bearer <key>`.
 //! `--no-auth` disables the check (only sensible on 127.0.0.1).
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::{
@@ -23,13 +24,13 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 #[derive(Parser)]
-#[command(name = "invest-mcp-http")]
+#[command(name = "invest-mcp-http", version)]
 #[command(about = "Investment engine MCP server (HTTP)")]
 struct Cli {
     #[arg(short, long)]
-    config: Option<String>,
+    config: Option<PathBuf>,
     #[arg(long)]
-    data_dir: Option<String>,
+    data_dir: Option<PathBuf>,
     #[arg(long, default_value = "127.0.0.1:8080")]
     bind: String,
     /// Disable bearer-token auth even if a key exists
@@ -40,13 +41,31 @@ struct Cli {
 struct AppState {
     server: Mutex<McpServer>,
     api_key: Option<String>,
+    /// Bound to this computer only: refuse requests addressed to another name.
+    loopback: bool,
 }
 
-fn load_api_key() -> Option<String> {
-    let path = dirs::config_dir()?
-        .join("invest-connector")
-        .join("internal_keys.json");
-    let text = std::fs::read_to_string(path).ok()?;
+/// Browsers send `Origin`, MCP clients do not. Refusing it, and any foreign
+/// `Host`, keeps web pages (also through DNS rebinding) away from the server.
+fn from_web_page(headers: &HeaderMap, loopback: bool) -> bool {
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let with_port = if host
+        .rsplit_once(':')
+        .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
+    {
+        host.to_string()
+    } else {
+        format!("{host}:0")
+    };
+    headers.contains_key("origin") || (loopback && !is_loopback_bind(&with_port))
+}
+
+/// The key from `internal_keys.json` next to the configuration file.
+fn load_api_key(config: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(config.with_file_name("internal_keys.json")).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     pick_mcp_key(&v)
 }
@@ -92,6 +111,13 @@ async fn mcp_handler(
     headers: HeaderMap,
     Json(msg): Json<Value>,
 ) -> Response {
+    if from_web_page(&headers, state.loopback) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "requests from web pages are refused" })),
+        )
+            .into_response();
+    }
     if let Some(expected) = &state.api_key {
         let auth = headers
             .get("authorization")
@@ -121,25 +147,25 @@ async fn health() -> impl IntoResponse {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let path = cli.config.unwrap_or_else(invest_core::default_config_path);
+    let mut config = EngineConfig::load_or_default(&path)?;
+    if let Some(dir) = cli.data_dir {
+        config.use_data_dir(dir);
+    }
+    config.validate()?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&config.general.log_level)),
         )
         .init();
 
-    let mut config = if let Some(path) = cli.config {
-        EngineConfig::load(&path)?
+    let api_key = if cli.no_auth {
+        None
     } else {
-        EngineConfig::load_or_default("./config.yaml")?
+        load_api_key(&path)
     };
-    if let Some(dir) = cli.data_dir {
-        config.general.data_dir = dir.into();
-    }
-    config.validate()?;
-
-    let api_key = if cli.no_auth { None } else { load_api_key() };
     if cli.no_auth {
         if !is_loopback_bind(&cli.bind) {
             anyhow::bail!(
@@ -164,6 +190,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         server: Mutex::new(server),
         api_key,
+        loopback: is_loopback_bind(&cli.bind),
     });
 
     let app = Router::new()
@@ -183,7 +210,39 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{constant_time_eq, is_loopback_bind, pick_mcp_key};
+    use super::{constant_time_eq, from_web_page, is_loopback_bind, pick_mcp_key};
+    use axum::http::HeaderMap;
+
+    #[test]
+    fn web_pages_and_foreign_hosts_are_refused() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut map = HeaderMap::new();
+            for (k, v) in pairs {
+                map.insert(*k, v.parse().unwrap());
+            }
+            map
+        };
+        assert!(!from_web_page(
+            &headers(&[("host", "127.0.0.1:8080")]),
+            true
+        ));
+        assert!(!from_web_page(&headers(&[("host", "localhost")]), true));
+        assert!(!from_web_page(&headers(&[("host", "[::1]:8080")]), true));
+        assert!(from_web_page(
+            &headers(&[("host", "evil.example:8080")]),
+            true
+        ));
+        assert!(from_web_page(&headers(&[]), true));
+        assert!(!from_web_page(
+            &headers(&[("host", "nas.local:8080")]),
+            false
+        ));
+        let page = headers(&[
+            ("host", "127.0.0.1:8080"),
+            ("origin", "https://evil.example"),
+        ]);
+        assert!(from_web_page(&page, true));
+    }
 
     #[test]
     fn blank_mcp_key_does_not_count_as_configured_auth() {

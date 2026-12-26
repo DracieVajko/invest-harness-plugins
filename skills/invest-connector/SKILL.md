@@ -1,13 +1,13 @@
 ---
 name: invest-connector
-description: "Portfolio management, signal generation, risk assessment, multi-broker trading, and pie allocation builder for Cindy."
+description: "Trading 212 portfolio overview, simple signals, risk, alerts, news, pie proposals and a Slovak tax estimate with the local Invest engine. Never places orders."
 ---
 
 # Invest Connector
 
-A local Rust engine (bundled MCP server) answers every tool call. Nothing is
-sent to a cloud model. Data lives under `%APPDATA%\invest-connector`
-(`config.yaml`, `alerts.json`, `reports/`, `runs/`).
+A local Rust engine (bundled MCP server) answers every tool call. It reads the
+broker account and proposes; it cannot place orders. Never tell the user that
+something was bought, sold or changed at the broker.
 
 ## When to use
 
@@ -16,7 +16,6 @@ sent to a cloud model. Data lives under `%APPDATA%\invest-connector`
 - Check market indices, breadth, sector performance and VIX
 - Build a pie allocation from a risk profile
 - Set, list, check or remove price alerts (take profit, stop loss, trailing stop)
-- Check upcoming earnings for holdings
 - Read recent news for holdings or given symbols
 - Sync positions from a broker account
 - Read earlier analysis reports
@@ -53,20 +52,22 @@ Generate signals from held positions.
 - `min_strength`: number 0-1 (default `0.3`)
 
 ### `invest_risk`
-Portfolio risk: VaR 95/99, concentration, correlation, leverage, liquidity.
+Concentration, limits from the settings, and rough estimates of daily loss (VaR)
+and correlation. The estimates assume average market movement; say so.
 
 ### `invest_earnings`
-Upcoming earnings for holdings.
+Earnings dates. This version has no source for them and says so; do not guess.
 
 **Parameters:**
 - `days`: integer (default `7`)
 
 ### `invest_build_pie`
-Score market candidates and propose allocations summing to 100 for review.
+Score a fixed list of well-known shares and ETFs and propose percentages that sum
+to 100. Nothing is saved or ordered.
 
 **Parameters:**
-- `risk_profile`: `"conservative"` | `"moderate"` | `"aggressive"` (required)
-- `max_stocks`: integer (default `20`)
+- `risk_profile`: `"conservative"` | `"moderate"` | `"aggressive"` (default from the settings)
+- `max_stocks`: integer (default from the settings)
 - `preferred_sectors`: string[]
 - `preferred_symbols`: string[]
 - `excluded_symbols`: string[]
@@ -75,25 +76,25 @@ Score market candidates and propose allocations summing to 100 for review.
 **Parameters:**
 - `action`: `"set"` | `"list"` | `"check"` | `"remove"` (default `"list"`)
 - `symbol`: string (required for `set` and `remove`)
-- `take_profit`: string, e.g. `"+500"` (default `500`)
-- `stop_loss`: string, e.g. `"-100"` (default `-100`)
-- `trailing_stop`: string percentage
+- `take_profit`: amount, e.g. `500` (default from the settings)
+- `stop_loss`: negative amount, e.g. `-100` (default from the settings)
+- `trailing_stop`: percent, e.g. `5`
 
 ### `invest_news`
 Recent news.
 
 **Parameters:**
-- `hours`: integer (default `28`)
+- `hours`: integer (default from the settings)
 - `symbols`: string[] (default: holdings)
 
 ### `invest_broker_sync`
-Sync positions from brokers.
+Read positions and cash from Trading 212.
 
 **Parameters:**
 - `account`: name of the account as shown in the settings UI, or `all` to sync every account
 
-Without API keys the engine reports which key is missing; put keys in
-`config.yaml`.
+Without API keys the engine says which key is missing. The user enters keys on the
+plugin settings page; never ask for a key in the chat.
 
 ### `invest_reports`
 List recent reports, or read the latest one.
@@ -127,5 +128,4 @@ Informational only, not tax advice.
 
 - The portfolio is empty until a broker is synced or positions exist; most
   signals and risk numbers are then zero, which is correct rather than an error.
-- The settings page can show engine status and test broker connections; engine
-  configuration itself is edited in `config.yaml` (or with the invest CLI).
+- Settings are changed on the plugin settings page.

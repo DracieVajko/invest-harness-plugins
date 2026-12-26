@@ -2,7 +2,7 @@
 // The real page + settings-ui.js run against a deterministic fake bridge.
 
 import { test, expect } from '@playwright/test';
-import { installFakeBridge, cloneConfig } from './fixtures/fake-bridge.mjs';
+import { installFakeBridge, cloneConfig, MASK } from './fixtures/fake-bridge.mjs';
 import { SettingsPage } from './helpers/settings-page.mjs';
 import { TAB_NAMES, SELECTORS } from './selectors.mjs';
 
@@ -48,7 +48,7 @@ test.describe('settings page behaviour', () => {
       await expect(page.locator('.tab')).toHaveCount(TAB_NAMES.length);
       await expect(ui.field('dataDir')).toHaveValue(/invest-connector/);
       await expect(ui.field('logLevel')).toHaveValue('INFO');
-      await expect(ui.field('timezone')).toHaveValue('UTC');
+      await expect(ui.field('baseCurrency')).toHaveValue('USD');
       await expect(ui.field('defaultTakeProfit')).toHaveValue('500');
     }
   );
@@ -76,7 +76,7 @@ test.describe('settings page behaviour', () => {
   );
 
   test(
-    'saving writes the merged config and shows the success toast',
+    'saving sends only what changed and shows the success toast',
     { tag: ['@smoke', '@regression'] },
     async ({ page }) => {
       await installFakeBridge(page);
@@ -87,15 +87,24 @@ test.describe('settings page behaviour', () => {
       await ui.field('defaultTakeProfit').fill('750');
       await ui.save('alerts');
 
-      await ui.expectToast('Saved to config.yaml.', 'ok');
+      await ui.expectToast('Settings saved.', 'ok');
       const writes = await ui.writes();
       expect(writes).toHaveLength(1);
-      expect(writes[0].alerts.default_take_profit).toBe(750);
-      expect(writes[0].alerts.default_stop_loss).toBe(-100);
-      expect(writes[0].alerts.check_interval_minutes).toBe(15);
-      expect(writes[0].general.log_level).toBe('INFO');
-      expect(writes[0].broker.accounts[0].name).toBe('Trading212');
-      expect(writes[0].broker.accounts[0].demo).toBe(false);
+      expect(writes[0]).toEqual({ config: { alerts: { default_take_profit: 750 } }, confirm_live: false });
+
+      // Every kind of field is sent as the type the engine expects.
+      await ui.openTab('advanced');
+      await ui.field('cashReserve').fill('7.5');
+      await page.locator('#enableTechnical').uncheck();
+      await ui.openTab('news');
+      await ui.field('newsSymbols').fill('MSFT, NVDA,');
+      await ui.save('news');
+      await expect.poll(async () => (await ui.writes()).length).toBe(2);
+      expect((await ui.writes())[1].config).toEqual({
+        portfolio: { min_cash_reserve_pct: 7.5 },
+        signals: { enable_technical: false },
+        news: { track_symbols: ['MSFT', 'NVDA'] },
+      });
     }
   );
 
@@ -132,7 +141,7 @@ test.describe('settings page behaviour', () => {
   );
 
   test(
-    'broker toggle reveals fields and the Trading212 demo switch updates the base URL',
+    'broker toggle reveals fields and the practice switch changes the address',
     { tag: ['@regression'] },
     async ({ page }) => {
       await installFakeBridge(page);
@@ -156,20 +165,21 @@ test.describe('settings page behaviour', () => {
       await expect(card.locator('.broker-fields')).toBeVisible();
 
       const demo = card.locator('[data-field="demo"]');
+      const account = async () => (await ui.writes()).at(-1).config.broker.accounts[0];
       await demo.check();
-      await expect(card.locator('[data-field="base_url"]')).toHaveValue(
-        'https://demo.trading212.com/api/v0'
-      );
+      await ui.save('brokers');
+      await ui.expectToast('Settings saved.', 'ok');
+      expect(await account()).toMatchObject({ demo: true, base_url: 'https://demo.trading212.com/api/v0' });
 
       await demo.uncheck();
-      await expect(card.locator('[data-field="base_url"]')).toHaveValue(
-        'https://live.trading212.com/api/v0'
-      );
+      await ui.save('brokers');
+      await expect.poll(async () => (await ui.writes()).length).toBe(2);
+      expect(await account()).toMatchObject({ demo: false, base_url: 'https://live.trading212.com/api/v0' });
     }
   );
 
   test(
-    'API credentials stay masked and are preserved when saving',
+    'stored keys never reach the page or the saved request',
     { tag: ['@regression'] },
     async ({ page }) => {
       const config = cloneConfig({
@@ -180,8 +190,8 @@ test.describe('settings page behaviour', () => {
               name: 'Trading212',
               kind: 'trading212',
               enabled: true,
-              api_key: 'demo-key-123',
-              api_secret: 'demo-secret-456',
+              api_key: MASK,
+              api_secret: MASK,
               base_url: 'https://live.trading212.com/api/v0',
               demo: false,
               host: '127.0.0.1',
@@ -203,21 +213,25 @@ test.describe('settings page behaviour', () => {
       const apiSecret = card.locator('[data-field="api_secret"]');
       await expect(apiKey).toHaveAttribute('type', 'password');
       await expect(apiSecret).toHaveAttribute('type', 'password');
-      // Stored secrets are never placed in DOM values; only a masked hint.
+      // Stored secrets are never placed in DOM values; only a hint.
       await expect(apiKey).toHaveValue('');
       await expect(apiSecret).toHaveValue('');
-      await expect(apiKey).toHaveAttribute('placeholder', '••••-123');
-      await expect(apiSecret).toHaveAttribute('placeholder', /456$/);
+      await expect(apiKey).toHaveAttribute('placeholder', 'Stored. Type to replace.');
+      await expect(apiSecret).toHaveAttribute('placeholder', 'Stored. Type to replace.');
 
-      // Saving without typing a new key must keep the stored credentials.
+      // Renaming sends the old name, so the engine keeps the stored keys.
+      await card.locator('[data-field="name"]').fill('Savings');
       await ui.save('brokers');
-      await ui.expectToast('Saved to config.yaml.', 'ok');
+      await ui.expectToast('Settings saved.', 'ok');
 
       let writes = await ui.writes();
       expect(writes).toHaveLength(1);
-      expect(writes[0].broker.accounts[0].api_key).toBe('demo-key-123');
-      expect(writes[0].broker.accounts[0].api_secret).toBe('demo-secret-456');
-      expect(writes[0].broker.accounts[0].enabled).toBe(true);
+      expect(writes[0].config.broker).toEqual({
+        default: 'Savings',
+        accounts: [
+          { was: 'Trading212', name: 'Savings', kind: 'trading212', enabled: true, demo: false, base_url: 'https://live.trading212.com/api/v0' },
+        ],
+      });
 
       // Typing a new key rotates it; the untouched secret stays stored.
       await apiKey.fill('rotated-key-999');
@@ -226,8 +240,9 @@ test.describe('settings page behaviour', () => {
         .poll(async () => (await ui.writes()).length, { message: 'second write sent' })
         .toBe(2);
       writes = await ui.writes();
-      expect(writes[1].broker.accounts[0].api_key).toBe('rotated-key-999');
-      expect(writes[1].broker.accounts[0].api_secret).toBe('demo-secret-456');
+      expect(writes[1].config.broker.accounts[0]).toMatchObject({ was: 'Savings', api_key: 'rotated-key-999' });
+      expect(writes[1].config.broker.accounts[0]).not.toHaveProperty('api_secret');
+      await expect(apiKey).toHaveValue('');
     }
   );
 
@@ -243,7 +258,6 @@ test.describe('settings page behaviour', () => {
       await expect(page.locator('#ruleTp')).toHaveText('+500');
       await expect(page.locator('#ruleSl')).toHaveText('-100');
       await expect(page.locator('#ruleTrail')).toHaveText('5');
-      await expect(page.locator('#ruleInterval')).toHaveText('15');
 
       await ui.field('defaultTakeProfit').fill('1000');
       await expect(page.locator('#ruleTp')).toHaveText('+1000');
@@ -251,8 +265,10 @@ test.describe('settings page behaviour', () => {
       await expect(page.locator('#ruleSl')).toHaveText('-50');
       await ui.field('trailingStop').fill('7');
       await expect(page.locator('#ruleTrail')).toHaveText('7');
-      await ui.field('alertInterval').fill('30');
-      await expect(page.locator('#ruleInterval')).toHaveText('30');
+      await ui.openTab('general');
+      await ui.field('baseCurrency').selectOption('EUR');
+      await ui.openTab('alerts');
+      await expect(page.locator('#alertRules')).toContainText('-50 EUR');
     }
   );
 
@@ -303,7 +319,7 @@ test.describe('settings page behaviour', () => {
 
       await expect(ui.field('lookbackDays')).toHaveValue('252');
       await expect(page.locator('#paperTrading')).toBeChecked();
-      await ui.expectToast('Reloaded from config.yaml', 'ok');
+      await ui.expectToast('Unsaved changes discarded.', 'ok');
       expect(await ui.writes()).toHaveLength(0);
     }
   );
@@ -331,7 +347,7 @@ test.describe('settings page behaviour', () => {
       const ui = new SettingsPage(page);
       await ui.goto({ waitForConfig: false });
 
-      await ui.expectToast('Could not read config: config.yaml unreadable', 'error');
+      await ui.expectToast('Could not read the settings: config.yaml unreadable', 'error');
     }
   );
 
@@ -347,20 +363,26 @@ test.describe('settings page behaviour', () => {
       const card = page.locator('.broker-card').first();
       const t212Toggle = card.locator('label.toggle');
 
-      // Disable the only account: nothing to test.
+      // Disable the only account: nothing to test, but only once it is saved.
       await t212Toggle.click();
       await page.locator('#btn-test-brokers').click();
+      await ui.expectToast('Save the changes first.', 'error');
+      await ui.save('brokers');
+      await ui.expectToast('Settings saved.', 'ok');
+      await page.locator('#btn-test-brokers').click();
       await expect(page.locator(SELECTORS.brokerOutput)).toBeVisible();
-      await expect(page.locator(SELECTORS.brokerOutput)).toHaveText('No broker is enabled.');
-      await ui.expectToast('Enable at least one broker to test it.', 'error');
+      await expect(page.locator(SELECTORS.brokerOutput)).toHaveText('No account is switched on.');
+      await ui.expectToast('Switch on at least one account.', 'error');
 
       // Enable it again: the account name is used for the sync result.
       await t212Toggle.click();
+      await ui.save('brokers');
+      await ui.expectToast('Settings saved.', 'ok');
       await page.locator('#btn-test-brokers').click();
       await expect(page.locator(SELECTORS.brokerOutput)).toContainText(
         'Trading212: Synced 0 positions from 1 broker(s), 0 failed'
       );
-      await ui.expectToast('Broker check finished.', 'ok');
+      await ui.expectToast('Accounts checked.', 'ok');
     }
   );
 
@@ -384,21 +406,22 @@ test.describe('settings page behaviour', () => {
       await second.locator('[data-field="name"]').fill('Trading212 Live');
       await second.locator('[data-field="demo"]').uncheck();
       await second.locator('input[name="acc-default"]').check();
-      await expect(page.locator('#brokerSummary')).toContainText('default: Trading212 Live');
+      await expect(page.locator('#brokerSummary')).toContainText('main: Trading212 Live');
 
       await ui.save('brokers');
-      await ui.expectToast('Saved to config.yaml.', 'ok');
+      await ui.expectToast('Settings saved.', 'ok');
       const writes = await ui.writes();
       expect(writes).toHaveLength(1);
-      expect(writes[0].broker.default).toBe('Trading212 Live');
-      expect(writes[0].broker.accounts).toHaveLength(2);
-      expect(writes[0].broker.accounts[1].name).toBe('Trading212 Live');
-      expect(writes[0].broker.accounts[1].demo).toBe(false);
+      const { broker } = writes[0].config;
+      expect(broker.default).toBe('Trading212 Live');
+      expect(broker.accounts).toHaveLength(2);
+      expect(broker.accounts[1]).toMatchObject({ name: 'Trading212 Live', demo: false, readonly: true });
+      expect(broker.accounts[1]).not.toHaveProperty('was');
 
       // Removing the second account leaves one and resets the default to it.
       await second.locator('[data-action="delete-account"]').click();
       await expect(cards).toHaveCount(1);
-      await expect(page.locator('#brokerSummary')).toContainText('default: Trading212');
+      await expect(page.locator('#brokerSummary')).toContainText('main: Trading212');
     }
   );
 
@@ -420,4 +443,87 @@ test.describe('settings page behaviour', () => {
       expect(await ui.writes()).toHaveLength(0);
     }
   );
+
+  test(
+    'switching safe mode off needs a second tick',
+    { tag: ['@regression'] },
+    async ({ page }) => {
+      await installFakeBridge(page);
+      const ui = new SettingsPage(page);
+      await ui.goto();
+      await ui.openTab('advanced');
+      await expect(page.locator('#confirmLiveRow')).toBeHidden();
+      await page.locator('#paperTrading').uncheck();
+      await ui.save('advanced');
+      await ui.expectToast('Confirm that safe mode should be off.', 'error');
+      await expect(page.locator('#confirmLive')).toBeFocused();
+      expect(await ui.writes()).toHaveLength(0);
+
+      await page.locator('#confirmLive').check();
+      await ui.save('advanced');
+      await ui.expectToast('Settings saved.', 'ok');
+      expect(await ui.writes()).toEqual([{ config: { trading: { paper_trading: false } }, confirm_live: true }]);
+      await expect(page.locator('#confirmLiveRow')).toBeHidden();
+    }
+  );
+
+  test(
+    'a value out of range is not sent and the field is shown',
+    { tag: ['@regression'] },
+    async ({ page }) => {
+      await installFakeBridge(page);
+      const ui = new SettingsPage(page);
+      await ui.goto();
+      await ui.openTab('advanced');
+      await ui.field('maxPositionPct').fill('250');
+      await ui.openTab('news');
+      await ui.save('news');
+      await ui.expectToast('Check this value: Largest single position (%)', 'error');
+      await expect(ui.field('maxPositionPct')).toBeFocused();
+      expect(await ui.writes()).toHaveLength(0);
+    }
+  );
+
+  test(
+    'nothing is saved while the settings could not be read',
+    { tag: ['@regression'] },
+    async ({ page }) => {
+      await installFakeBridge(page, { readError: 'config.yaml unreadable' });
+      const ui = new SettingsPage(page);
+      await ui.goto({ waitForConfig: false });
+      await ui.save('general');
+      await ui.expectToast('Could not read the settings', 'error');
+      expect(await ui.writes()).toHaveLength(0);
+    }
+  );
+
+  test.describe('in Slovak', () => {
+    test.use({ locale: 'sk-SK' });
+    test(
+      'the whole page is translated when the system language is Slovak',
+      { tag: ['@regression'] },
+      async ({ page }) => {
+        await installFakeBridge(page);
+        const ui = new SettingsPage(page);
+        await ui.goto();
+        await expect(page.locator('html')).toHaveAttribute('lang', 'sk');
+        await expect(page.locator(SELECTORS.engineStatus)).toHaveText('Jadro je pripojené');
+        const same = ['Invest', 'Invest Connector', 'Symbol', 'Percent', 'config.yaml', 'USD', 'EUR', 'GBP', 'CHF', 'CZK', 'PLN', 'Trading 212', 'Trading212'];
+        const english = await page.evaluate((allowed) => {
+          const words = /\b(the|and|your|this|save|changes|account|settings|with|from|value|alerts?|limits?|position|remove|not|key|use|data|risk|price)\b/i;
+          const out = [];
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const text = n.textContent.trim();
+            if (text && !n.parentElement.closest('script, pre') && !allowed.includes(text) && words.test(text)) out.push(text);
+          }
+          return out;
+        }, same);
+        expect(english).toEqual([]);
+        await ui.openTab('alerts');
+        await ui.save('alerts');
+        await ui.expectToast('Nastavenia sú uložené.', 'ok');
+      }
+    );
+  });
 });

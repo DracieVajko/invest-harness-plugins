@@ -2,273 +2,367 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Invest WebUI</title>
+  <title>Invest – portfolio</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <script src="/i18n.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main" data-t="app.skip">Skip to content</a>
 
   <header class="topbar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 7-8"/><path d="M14 7h6v6"/></svg>
-      </span>
+      <img src="/icon.svg" width="36" height="36" alt="">
       <div>
-        <h1>Invest WebUI</h1>
-        <p class="sub" id="versionLine">Local portfolio console</p>
+        <h1>Invest</h1>
+        <p class="sub" id="versionLine" data-t="app.sub">Your portfolio, on your computer</p>
       </div>
     </div>
     <div class="topbar-actions">
-      <span id="connState" class="pill" data-state="idle" role="status" aria-live="polite">Connecting…</span>
-      <button class="btn btn-secondary" id="btn-token" type="button">API token</button>
-      <button class="btn btn-secondary icon-btn" id="btn-theme" type="button" aria-label="Toggle light and dark theme" title="Toggle theme">
-        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
-        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
-      </button>
+      <span id="modePill" class="pill" hidden></span>
+      <span id="connState" class="pill" data-state="idle" role="status" aria-live="polite" data-t="conn.connecting">Connecting…</span>
+      <details class="menu" id="lookMenu">
+        <summary class="btn btn-secondary" data-t="look">Appearance</summary>
+        <div class="menu-panel">
+          <div class="field">
+            <label for="lookLang" data-t="look.lang">Language</label>
+            <select id="lookLang">
+              <option value="system" data-t="look.system">Same as system</option>
+              <option value="sk" lang="sk">Slovenčina</option>
+              <option value="en" lang="en">English</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="lookTheme" data-t="look.theme">Theme</label>
+            <select id="lookTheme">
+              <option value="system" data-t="look.system">Same as system</option>
+              <option value="light" data-t="look.light">Light</option>
+              <option value="dark" data-t="look.dark">Dark</option>
+            </select>
+          </div>
+          <fieldset class="accents" id="lookAccent">
+            <legend data-t="look.accent">Colour</legend>
+          </fieldset>
+        </div>
+      </details>
     </div>
   </header>
 
-  <nav class="tabs" role="tablist" aria-label="WebUI sections">
-    <button class="tab active" data-tab="overview" id="tabbtn-overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" type="button">Overview</button>
-    <button class="tab" data-tab="portfolio" id="tabbtn-portfolio" role="tab" aria-selected="false" aria-controls="tab-portfolio" tabindex="-1" type="button">Portfolio</button>
-    <button class="tab" data-tab="reports" id="tabbtn-reports" role="tab" aria-selected="false" aria-controls="tab-reports" tabindex="-1" type="button">Reports</button>
-    <button class="tab" data-tab="settings" id="tabbtn-settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" type="button">Settings</button>
-    <button class="tab" data-tab="schedule" id="tabbtn-schedule" role="tab" aria-selected="false" aria-controls="tab-schedule" tabindex="-1" type="button">Schedule</button>
-    <button class="tab" data-tab="training" id="tabbtn-training" role="tab" aria-selected="false" aria-controls="tab-training" tabindex="-1" type="button">Training data</button>
-    <button class="tab" data-tab="tax" id="tabbtn-tax" role="tab" aria-selected="false" aria-controls="tab-tax" tabindex="-1" type="button">Tax (SK)</button>
-    <button class="tab" data-tab="support" id="tabbtn-support" role="tab" aria-selected="false" aria-controls="tab-support" tabindex="-1" type="button">Support</button>
-  </nav>
+  <div class="shell">
+    <nav class="tabs" role="tablist" data-t-label="app.sections" aria-label="Sections">
+      <button class="tab active" data-tab="overview" id="tabbtn-overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" type="button" data-t="tab.overview">Overview</button>
+      <button class="tab" data-tab="portfolio" id="tabbtn-portfolio" role="tab" aria-selected="false" aria-controls="tab-portfolio" tabindex="-1" type="button" data-t="tab.portfolio">Portfolio</button>
+      <button class="tab" data-tab="alerts" id="tabbtn-alerts" role="tab" aria-selected="false" aria-controls="tab-alerts" tabindex="-1" type="button" data-t="tab.alerts">Alerts</button>
+      <button class="tab" data-tab="reports" id="tabbtn-reports" role="tab" aria-selected="false" aria-controls="tab-reports" tabindex="-1" type="button" data-t="tab.reports">Analyses</button>
+      <button class="tab" data-tab="tax" id="tabbtn-tax" role="tab" aria-selected="false" aria-controls="tab-tax" tabindex="-1" type="button" data-t="tab.tax">Slovak tax</button>
+      <button class="tab" data-tab="schedule" id="tabbtn-schedule" role="tab" aria-selected="false" aria-controls="tab-schedule" tabindex="-1" type="button" data-t="tab.schedule">Schedule</button>
+      <button class="tab" data-tab="settings" id="tabbtn-settings" role="tab" aria-selected="false" aria-controls="tab-settings" tabindex="-1" type="button" data-t="tab.settings">Settings</button>
+      <button class="tab" data-tab="training" id="tabbtn-training" role="tab" aria-selected="false" aria-controls="tab-training" tabindex="-1" type="button" data-t="tab.training">Data export</button>
+      <button class="tab" data-tab="support" id="tabbtn-support" role="tab" aria-selected="false" aria-controls="tab-support" tabindex="-1" type="button" data-t="tab.support">Help</button>
+    </nav>
 
-  <main id="main">
-    <!-- ============================================================ overview -->
-    <section class="tab-content active" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview" tabindex="0">
-      <div class="toolbar">
-        <div class="btn-group">
-          <button class="btn btn-primary" id="btn-analyze" type="button">Run analysis</button>
-          <button class="btn btn-secondary" id="btn-sync" type="button">Sync broker</button>
-          <button class="btn btn-secondary" id="btn-refresh" type="button">Refresh</button>
-        </div>
-        <details class="customizer">
-          <summary class="btn btn-secondary">Customize widgets</summary>
-          <div class="customizer-panel" id="widgetControls" aria-label="Widget visibility and order"></div>
-        </details>
-      </div>
-
-      <div id="widgets" class="widget-grid" aria-live="off"></div>
-    </section>
-
-    <!-- =========================================================== portfolio -->
-    <section class="tab-content" id="tab-portfolio" role="tabpanel" aria-labelledby="tabbtn-portfolio" tabindex="0">
-      <div class="card">
-        <div class="card-head">
-          <h2>Portfolio</h2>
-          <button class="btn btn-secondary" id="btn-portfolio-refresh" type="button">Refresh</button>
-        </div>
-        <div id="portfolioSummary" class="stat-grid"></div>
-        <div class="chart-wrap">
-          <svg id="allocationChart" class="chart" viewBox="0 0 240 240" role="img" aria-label="Allocation chart"></svg>
-          <ul id="allocationLegend" class="legend"></ul>
-        </div>
-        <div class="table-wrap">
-          <table id="positionsTable">
-            <caption class="visually-hidden">Positions</caption>
-            <thead><tr><th scope="col">Symbol</th><th scope="col">Qty</th><th scope="col">Avg cost</th><th scope="col">Price</th><th scope="col">Value</th><th scope="col">P&amp;L</th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============================================================= reports -->
-    <section class="tab-content" id="tab-reports" role="tabpanel" aria-labelledby="tabbtn-reports" tabindex="0">
-      <div class="two-col">
-        <div class="card">
-          <div class="card-head"><h2>Stored runs</h2><button class="btn btn-secondary" id="btn-reports-refresh" type="button">Refresh</button></div>
-          <ul id="reportList" class="list"></ul>
-        </div>
-        <div class="card">
-          <div class="card-head"><h2 id="reportTitle">Report</h2></div>
-          <pre id="reportBody" class="output">Select a run on the left.</pre>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============================================================ settings -->
-    <section class="tab-content" id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings" tabindex="0">
-      <div class="toolbar">
-        <div class="btn-group">
-          <button class="btn btn-primary" id="btn-save-config" type="button">Save configuration</button>
-          <button class="btn btn-secondary" id="btn-reload-config" type="button">Reload</button>
-          <span class="hint" id="configPathHint"></span>
-        </div>
-      </div>
-      <div class="info-box">
-        Secrets are shown masked. Leave a masked field untouched to keep the stored value;
-        type a new value to replace it. Most engine settings apply after a restart.
-      </div>
-      <div id="settingsForm" class="settings-form"></div>
-    </section>
-
-    <!-- ============================================================ schedule -->
-    <section class="tab-content" id="tab-schedule" role="tabpanel" aria-labelledby="tabbtn-schedule" tabindex="0">
-      <div class="card">
-        <h2>Automatic runs</h2>
-        <p class="section-lead">Run an analysis in the background on a fixed interval while this WebUI is open.</p>
-        <form id="scheduleForm" class="form-grid">
-          <label class="checkbox-group"><input type="checkbox" id="scheduleEnabled"> Enable scheduled runs</label>
-          <label class="checkbox-group"><input type="checkbox" id="scheduleRunOnStart"> Run once immediately when enabled</label>
-          <div class="field">
-            <label for="scheduleInterval">Interval (minutes)</label>
-            <input type="number" id="scheduleInterval" min="1" max="1440" step="1" value="360">
-            <p class="help-text">Between 1 and 1440 minutes (24 h).</p>
-          </div>
+    <main id="main" tabindex="-1">
+      <section class="tab-content active" id="tab-overview" role="tabpanel" aria-labelledby="tabbtn-overview">
+        <div class="toolbar">
           <div class="btn-group">
-            <button class="btn btn-primary" type="submit">Save schedule</button>
-            <button class="btn btn-secondary" id="btn-run-now" type="button">Run analysis now</button>
+            <button class="btn btn-primary" id="btn-analyze" type="button" data-t="act.analyze">Run analysis</button>
+            <button class="btn btn-secondary" id="btn-sync" type="button" data-t="act.sync">Sync broker</button>
+            <button class="btn btn-secondary" id="btn-refresh" type="button" data-t="act.refresh">Refresh</button>
           </div>
-        </form>
-        <dl class="kv" id="scheduleStatus"></dl>
-      </div>
-    </section>
+          <details class="menu customizer">
+            <summary class="btn btn-secondary" data-t="act.customize">Customize</summary>
+            <div class="menu-panel" id="widgetControls"></div>
+          </details>
+        </div>
+        <div id="hits" class="hits"></div>
+        <div id="getStarted"></div>
+        <div id="widgets" class="widget-grid"></div>
+      </section>
 
-    <!-- ============================================================ training -->
-    <section class="tab-content" id="tab-training" role="tabpanel" aria-labelledby="tabbtn-training" tabindex="0">
-      <div class="card">
-        <h2>Training data</h2>
-        <p class="section-lead">Local analysis runs can be exported and merged into a training pack. Nothing leaves this computer.</p>
-        <dl class="kv" id="trainingStats"></dl>
-        <div class="btn-group">
-          <button class="btn btn-primary" id="btn-export-training" type="button">Export as JSONL</button>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Merge a training pack</h2>
-        <p class="section-lead">Paste JSONL (one JSON object per line) or choose a .jsonl file. Records with an existing run id are skipped.</p>
-        <div class="field">
-          <label for="trainingFile">Training pack file</label>
-          <input type="file" id="trainingFile" accept=".jsonl,.json,application/json,application/x-ndjson">
-        </div>
-        <div class="field">
-          <label for="trainingText">Or paste JSONL</label>
-          <textarea id="trainingText" rows="6" spellcheck="false" placeholder='{"run_id":"...","report":{...}}'></textarea>
-        </div>
-        <button class="btn btn-primary" id="btn-merge-training" type="button">Merge into training pack</button>
-        <p class="help-text">Shared packs: <a href="https://github.com/DracieVajko/portfolio-training-pack" rel="noopener" target="_blank">portfolio-training-pack</a></p>
-      </div>
-    </section>
-
-    <!-- ============================================================= tax (SK) -->
-    <section class="tab-content" id="tab-tax" role="tabpanel" aria-labelledby="tabbtn-tax" tabindex="0">
-      <div class="card">
-        <h2>Slovenská daňová kalkulačka</h2>
-        <p class="section-lead">Odhad dane a odvodov z predaja cenných papierov držaných najviac jeden rok (rozhoduje kalendárny dátum, nie počet dní) a plán daňovo-stratovej optimalizácie. Nie je to daňové poradenstvo.</p>
-        <form id="taxForm" class="form-grid">
-          <div class="field">
-            <label for="taxGains">Realizované výnosy z krátkodobých predajov (EUR)</label>
-            <input type="number" id="taxGains" step="0.01" min="0" value="0">
-            <p class="help-text">Súčet kladných rozdielov z predajov, pri ktorých od nadobudnutia neuplynul viac ako 1 rok (z brokera).</p>
-          </div>
-          <div class="field">
-            <label for="taxLosses">Realizované straty z krátkodobých predajov (EUR)</label>
-            <input type="number" id="taxLosses" step="0.01" min="0" value="0">
-            <p class="help-text">Straty v tej istej kategórii; nadbytok nad výnosmi sa neuznáva a neprenáša sa.</p>
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="taxExemption">Oslobodenie (EUR)</label>
-              <input type="number" id="taxExemption" step="1" min="0" value="500">
-            </div>
-            <div class="field">
-              <label for="taxYear">Daňový rok</label>
-              <input type="number" id="taxYear" step="1" min="2020" max="2100" placeholder="aktuálny">
-            </div>
-          </div>
-          <div class="field">
-            <label for="taxOtherIncome">Iný zdaniteľný základ (EUR)</label>
-            <input type="number" id="taxOtherIncome" step="0.01" min="0" value="0">
-            <p class="help-text">Zvyšok ročného základu dane (napr. mzda) pred touto kapitálovou daňou. Použije sa na výpočet progresívnych pásiem 2026: 19 / 25 / 30 / 35 %.</p>
-          </div>
-          <div class="field-row">
-            <div class="field">
-              <label for="taxRate">Daň z príjmu (%) – voliteľné</label>
-              <input type="number" id="taxRate" step="0.5" min="0" max="100" placeholder="auto 19/25/30/35">
-              <p class="help-text">Nechajte prázdne pre progresívne pásma 2026. Zadajte číslo len pre jednoduchý odhad s rovnou sadzbou.</p>
-            </div>
-            <div class="field">
-              <label for="taxHealthRate">Zdravotné odvody (%)</label>
-              <input type="number" id="taxHealthRate" step="0.5" min="0" max="100" value="16">
-              <p class="help-text">16 % podľa príkladu; overte uplatnenie a sadzbu u zdravotnej poisťovne.</p>
-            </div>
-          </div>
-          <div class="btn-group">
-            <button class="btn btn-primary" type="submit">Vypočítať</button>
-            <button class="btn btn-secondary" id="btn-tax-save" type="button">Uložiť nastavenia dane</button>
-          </div>
-        </form>
-        <p class="help-text" id="taxStatus"></p>
-      </div>
-      <div id="taxResult" hidden>
-        <div class="stat-grid" id="taxSummary"></div>
+      <section class="tab-content" id="tab-portfolio" role="tabpanel" aria-labelledby="tabbtn-portfolio">
         <div class="card">
-          <h2>Plán predaja stratových pozícií</h2>
-          <div class="table-wrap">
-            <table id="taxCandidates">
-              <thead><tr><th scope="col">Symbol</th><th scope="col">Množstvo</th><th scope="col">Strata</th><th scope="col">Držané (dni)</th><th scope="col">Využiteľná strata</th><th scope="col">Stav</th></tr></thead>
+          <div class="card-head">
+            <h2 data-t="tab.portfolio">Portfolio</h2>
+            <button class="btn btn-secondary" id="btn-portfolio-refresh" type="button" data-t="act.refresh">Refresh</button>
+          </div>
+          <div id="portfolioSummary" class="stat-grid"></div>
+          <div class="table-wrap" tabindex="0" role="region" data-t-label="pos.caption" aria-label="Positions">
+            <table id="positionsTable">
+              <thead><tr>
+                <th scope="col" data-t="col.symbol">Symbol</th>
+                <th scope="col" class="num" data-t="col.qty">Quantity</th>
+                <th scope="col" class="num" data-t="col.avg">Average cost</th>
+                <th scope="col" class="num" data-t="col.price">Price</th>
+                <th scope="col" class="num" data-t="col.value">Value</th>
+                <th scope="col" class="num" data-t="col.share">Share</th>
+                <th scope="col" class="num" data-t="col.pnl">Profit / loss</th>
+              </tr></thead>
               <tbody></tbody>
             </table>
           </div>
-          <pre class="output" id="taxMarkdown"></pre>
-          <ul class="list" id="taxNotes"></ul>
         </div>
-      </div>
-    </section>
+        <div class="card">
+          <div class="card-head">
+            <h2 data-t="news.title">News</h2>
+            <button class="btn btn-secondary" id="btn-news" type="button" data-t="news.load">Load news</button>
+          </div>
+          <p class="section-lead" data-t="news.lead">Headlines from Yahoo Finance.</p>
+          <ul id="newsList" class="news"></ul>
+        </div>
+      </section>
 
-    <!-- ============================================================= support -->
-    <section class="tab-content" id="tab-support" role="tabpanel" aria-labelledby="tabbtn-support" tabindex="0">
-      <div class="card">
-        <h2>Support</h2>
-        <p class="section-lead">Invest is built in the open. Here is where to find help and how to follow the project.</p>
-        <ul class="link-list">
-          <li><a href="https://github.com/DracieVajko/invest-harness-plugins" target="_blank" rel="noopener">GitHub – invest-harness-plugins (source, issues)</a></li>
-          <li><a href="https://github.com/DracieVajko/invest-harness-plugins/releases" target="_blank" rel="noopener">Releases</a></li>
-          <li><a href="https://github.com/DracieVajko" target="_blank" rel="noopener">Author profile – DracieVajko</a></li>
-          <li><a href="https://github.com/DracieVajko/portfolio-training-pack" target="_blank" rel="noopener">Training data packs</a></li>
-        </ul>
-        <div class="card soft">
-          <h3>Check for updates</h3>
-          <p class="section-lead" id="updateText">Compare this build with the latest GitHub release.</p>
-          <div class="btn-group">
-            <button class="btn btn-secondary" id="btn-update" type="button">Check for updates</button>
-            <a class="btn btn-secondary" id="updateLink" href="https://github.com/DracieVajko/invest-harness-plugins/releases" target="_blank" rel="noopener">Open releases</a>
+      <section class="tab-content" id="tab-alerts" role="tabpanel" aria-labelledby="tabbtn-alerts">
+        <div class="card">
+          <h2 data-t="alerts.new">New alert</h2>
+          <p class="section-lead" data-t="alerts.lead">Invest compares your positions with these limits.</p>
+          <form id="alertForm" class="form-row">
+            <div class="field">
+              <label for="alertSymbol" data-t="alerts.symbol">Symbol</label>
+              <input type="text" id="alertSymbol" list="alertSymbols" maxlength="32" required autocomplete="off" spellcheck="false" aria-describedby="alertSymbolHelp">
+              <datalist id="alertSymbols"></datalist>
+              <p class="help-text" id="alertSymbolHelp" data-t="alerts.symbol.help">For example AAPL</p>
+            </div>
+            <div class="field">
+              <label for="alertTp" data-t="alerts.tp">Profit reaches</label>
+              <div class="with-unit"><input type="number" id="alertTp" step="any" min="0"><span class="unit" data-unit="currency"></span></div>
+            </div>
+            <div class="field">
+              <label for="alertSl" data-t="alerts.sl">Loss reaches</label>
+              <div class="with-unit"><input type="number" id="alertSl" step="any" max="0" aria-describedby="alertSlHelp"><span class="unit" data-unit="currency"></span></div>
+              <p class="help-text" id="alertSlHelp" data-t="alerts.sl.help">A negative number</p>
+            </div>
+            <div class="field">
+              <label for="alertTrail" data-t="alerts.trail">Drop from the highest profit</label>
+              <div class="with-unit"><input type="number" id="alertTrail" step="any" min="0" max="100"><span class="unit">%</span></div>
+            </div>
+            <button class="btn btn-primary" type="submit" data-t="alerts.add">Add alert</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2 data-t="alerts.active">Your alerts</h2>
+          <div id="alertList"></div>
+        </div>
+      </section>
+
+      <section class="tab-content" id="tab-reports" role="tabpanel" aria-labelledby="tabbtn-reports">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h2 data-t="rep.list">Stored analyses</h2><button class="btn btn-secondary" id="btn-reports-refresh" type="button" data-t="act.refresh">Refresh</button></div>
+            <ul id="reportList" class="list"></ul>
+          </div>
+          <div class="card">
+            <h2 id="reportTitle" tabindex="-1" data-t="tab.reports">Analyses</h2>
+            <div id="reportView"><p class="section-lead" data-t="rep.pick">Choose an analysis from the list.</p></div>
+            <details id="reportRaw" hidden>
+              <summary data-t="rep.raw">Raw data (JSON)</summary>
+              <pre id="reportBody" class="output" tabindex="0"></pre>
+            </details>
           </div>
         </div>
-        <p class="help-text">No telemetry. Market data goes to Yahoo Finance and to the broker you configure, with your own keys.</p>
-      </div>
-    </section>
-  </main>
+      </section>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" data-kind="ok">
-    <span class="toast-icon" aria-hidden="true"></span>
-    <span class="toast-text"></span>
+      <section class="tab-content" id="tab-tax" role="tabpanel" aria-labelledby="tabbtn-tax">
+        <div class="card">
+          <h2 data-t="tax.title">Slovak tax on share sales</h2>
+          <p class="section-lead" data-t="tax.lead">Not tax advice.</p>
+          <form id="taxForm">
+            <div class="form-cols">
+              <div class="field">
+                <label for="taxGains" data-t="tax.gains">Profit from sales this year</label>
+                <div class="with-unit"><input type="number" id="taxGains" step="0.01" min="0" value="0" aria-describedby="taxGainsHelp"><span class="unit">€</span></div>
+                <p class="help-text" id="taxGainsHelp" data-t="tax.gains.help"></p>
+              </div>
+              <div class="field">
+                <label for="taxLosses" data-t="tax.losses">Loss from sales this year</label>
+                <div class="with-unit"><input type="number" id="taxLosses" step="0.01" min="0" value="0" aria-describedby="taxLossesHelp"><span class="unit">€</span></div>
+                <p class="help-text" id="taxLossesHelp" data-t="tax.losses.help"></p>
+              </div>
+              <div class="field">
+                <label for="taxOtherIncome" data-t="tax.other">Other tax base</label>
+                <div class="with-unit"><input type="number" id="taxOtherIncome" step="0.01" min="0" value="0" aria-describedby="taxOtherHelp"><span class="unit">€</span></div>
+                <p class="help-text" id="taxOtherHelp" data-t="tax.other.help"></p>
+              </div>
+            </div>
+            <details class="more">
+              <summary data-t="tax.more">Rates and year</summary>
+              <div class="form-cols">
+                <div class="field">
+                  <label for="taxExemption" data-t="tax.exemption">Exempt amount</label>
+                  <div class="with-unit"><input type="number" id="taxExemption" step="1" min="0" value="500"><span class="unit">€</span></div>
+                </div>
+                <div class="field">
+                  <label for="taxYear" data-t="tax.year">Tax year</label>
+                  <input type="number" id="taxYear" step="1" min="2020" max="2100" data-t-hint="tax.auto">
+                </div>
+                <div class="field">
+                  <label for="taxRate" data-t="tax.rate">Fixed income tax rate</label>
+                  <div class="with-unit"><input type="number" id="taxRate" step="0.5" min="0" max="100" data-t-hint="tax.auto"><span class="unit">%</span></div>
+                </div>
+                <div class="field">
+                  <label for="taxHealthRate" data-t="tax.health">Health contribution</label>
+                  <div class="with-unit"><input type="number" id="taxHealthRate" step="0.5" min="0" max="100" value="16"><span class="unit">%</span></div>
+                </div>
+              </div>
+            </details>
+            <div class="btn-group">
+              <button class="btn btn-primary" type="submit" data-t="tax.go">Calculate</button>
+              <button class="btn btn-secondary" id="btn-tax-save" type="button" data-t="tax.remember">Remember my entries</button>
+            </div>
+          </form>
+        </div>
+        <div class="card" id="taxResult" hidden>
+          <h2 data-t="tax.result">Result</h2>
+          <div class="stat-grid" id="taxSummary"></div>
+          <h3 data-t="tax.positions">Open losses</h3>
+          <p class="section-lead" id="taxStatus"></p>
+          <div class="table-wrap" tabindex="0" role="region" data-t-label="tax.positions" aria-label="Open losses">
+            <table id="taxCandidates">
+              <thead><tr>
+                <th scope="col" data-t="col.symbol">Symbol</th>
+                <th scope="col" class="num" data-t="col.qty">Quantity</th>
+                <th scope="col" class="num" data-t="tax.loss">Loss</th>
+                <th scope="col" class="num" data-t="tax.held">Held (days)</th>
+                <th scope="col" class="num" data-t="tax.useful">Counts</th>
+                <th scope="col" data-t="tax.result">Result</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <ul class="notes">
+            <li data-t="tax.n1"></li>
+            <li data-t="tax.n2"></li>
+            <li data-t="tax.n3"></li>
+          </ul>
+          <details class="more">
+            <summary data-t="tax.text">Text version (English)</summary>
+            <pre class="output" id="taxMarkdown" lang="en" tabindex="0"></pre>
+          </details>
+        </div>
+      </section>
+
+      <section class="tab-content" id="tab-schedule" role="tabpanel" aria-labelledby="tabbtn-schedule">
+        <div class="card narrow">
+          <h2 data-t="schedule.title">Automatic analysis</h2>
+          <p class="section-lead" data-t="schedule.lead"></p>
+          <form id="scheduleForm" class="stack">
+            <label class="switch"><input type="checkbox" role="switch" id="scheduleEnabled"><span data-t="schedule.enable">Run analysis automatically</span></label>
+            <div class="field">
+              <label for="scheduleInterval" data-t="schedule.interval">How often</label>
+              <select id="scheduleInterval"></select>
+            </div>
+            <div>
+              <label class="switch"><input type="checkbox" role="switch" id="scheduleRunOnStart" aria-describedby="scheduleStartHelp"><span data-t="schedule.start">Start with one right away</span></label>
+              <p class="help-text" id="scheduleStartHelp" data-t="schedule.start.help"></p>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-primary" type="submit" data-t="act.save">Save</button>
+              <button class="btn btn-secondary" id="btn-run-now" type="button" data-t="act.analyze">Run analysis</button>
+            </div>
+          </form>
+          <dl class="kv" id="scheduleStatus"></dl>
+        </div>
+      </section>
+
+      <section class="tab-content" id="tab-settings" role="tabpanel" aria-labelledby="tabbtn-settings">
+        <div class="field settings-search">
+          <label for="settingsSearch" data-t="set.search">Search settings</label>
+          <input type="search" id="settingsSearch" autocomplete="off" spellcheck="false">
+        </div>
+        <form id="settingsForm" class="settings-form" novalidate></form>
+        <p class="section-lead" id="settingsNone" role="status"></p>
+        <p class="help-text path" id="configPathHint"></p>
+        <div class="save-bar" id="saveBar" hidden>
+          <span id="saveCount" role="status"></span>
+          <div class="btn-group">
+            <button class="btn btn-secondary" id="btn-reload-config" type="button" data-t="set.discard">Discard</button>
+            <button class="btn btn-primary" id="btn-save-config" type="submit" form="settingsForm" data-t="act.save">Save</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab-content" id="tab-training" role="tabpanel" aria-labelledby="tabbtn-training">
+        <div class="card narrow">
+          <h2 data-t="data.title">Your analyses as data</h2>
+          <p class="section-lead" data-t="data.lead"></p>
+          <dl class="kv" id="trainingStats"></dl>
+          <button class="btn btn-primary" id="btn-export-training" type="button" data-t="data.export">Download JSONL</button>
+        </div>
+        <div class="card narrow">
+          <h2 data-t="data.merge">Add data from another computer</h2>
+          <p class="section-lead" data-t="data.merge.lead"></p>
+          <div class="field">
+            <label for="trainingFile" data-t="data.choose">JSONL file</label>
+            <input type="file" id="trainingFile" accept=".jsonl,.json,application/json,application/x-ndjson">
+          </div>
+          <div class="field">
+            <label for="trainingText" data-t="data.paste">Or paste the text</label>
+            <textarea id="trainingText" rows="5" spellcheck="false"></textarea>
+          </div>
+          <button class="btn btn-secondary" id="btn-merge-training" type="button" data-t="data.go">Add data</button>
+        </div>
+      </section>
+
+      <section class="tab-content" id="tab-support" role="tabpanel" aria-labelledby="tabbtn-support">
+        <div class="card narrow">
+          <h2 data-t="help.update">Updates</h2>
+          <p class="section-lead" id="updateText" role="status" data-t="help.update.lead"></p>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btn-update" type="button" data-t="help.update.go">Check for updates</button>
+            <a class="btn btn-secondary" id="updateLink" href="https://github.com/DracieVajko/invest-harness-plugins/releases" target="_blank" rel="noopener noreferrer" data-t="help.update.open">Open downloads</a>
+          </div>
+        </div>
+        <div class="card narrow">
+          <h2 data-t="help.privacy">Where your data goes</h2>
+          <ul class="notes">
+            <li data-t="help.p1"></li>
+            <li data-t="help.p2"></li>
+            <li data-t="help.p3"></li>
+          </ul>
+        </div>
+        <div class="card narrow">
+          <h2 data-t="help.links">Project</h2>
+          <ul class="link-list">
+            <li><a href="https://github.com/DracieVajko/invest-harness-plugins" target="_blank" rel="noopener noreferrer" data-t="help.source">Source code and guide</a></li>
+            <li><a href="https://github.com/DracieVajko/invest-harness-plugins/issues" target="_blank" rel="noopener noreferrer" data-t="help.issues">Report a problem</a> <span class="help-text" data-t="help.issues.help"></span></li>
+          </ul>
+          <button class="btn btn-secondary" id="btn-signout" type="button" data-t="help.signout" hidden>Sign out</button>
+        </div>
+      </section>
+    </main>
   </div>
 
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" data-kind="ok"><span class="toast-text"></span></div>
+
   <dialog id="tokenDialog" aria-labelledby="tokenTitle">
+    <form method="dialog" class="dialog-body" id="tokenForm">
+      <h2 id="tokenTitle" data-t="login.title">Sign in</h2>
+      <p data-t="login.text">Open the address that Invest printed when it started.</p>
+      <details class="more" id="tokenManual">
+        <summary data-t="login.alt">Or enter the access key</summary>
+        <div class="field">
+          <label for="tokenInput" data-t="login.key">Access key</label>
+          <input type="password" id="tokenInput" autocomplete="off" spellcheck="false" aria-describedby="tokenHelp">
+          <p class="help-text" id="tokenHelp" data-t="login.key.help"></p>
+        </div>
+        <button class="btn btn-primary" value="save" type="submit" data-t="login.go">Sign in</button>
+      </details>
+    </form>
+  </dialog>
+
+  <dialog id="liveDialog" aria-labelledby="liveTitle" aria-describedby="liveText">
     <form method="dialog" class="dialog-body">
-      <h2 id="tokenTitle">API token</h2>
-      <p class="section-lead">This WebUI is protected. Paste the <code>webui_api_key</code> or <code>engine_api_key</code> from <code>internal_keys.json</code>. It is stored only in this browser.</p>
-      <div class="field">
-        <label for="tokenInput">Token</label>
-        <input type="password" id="tokenInput" autocomplete="off" spellcheck="false">
-      </div>
+      <h2 id="liveTitle" data-t="live.title">Turn safe mode off?</h2>
+      <p id="liveText" data-t="live.text"></p>
       <div class="btn-group">
-        <button class="btn btn-primary" value="save" type="submit">Save token</button>
-        <button class="btn btn-secondary" value="clear" type="submit" id="btn-clear-token">Forget token</button>
+        <button class="btn btn-primary" value="keep" type="submit" autofocus data-t="live.keep">Keep safe mode</button>
+        <button class="btn btn-danger" value="confirm" type="submit" id="btn-live-confirm" data-t="live.ok">Turn off and save</button>
       </div>
     </form>
   </dialog>
 
+  <script src="/settings.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -1,179 +1,73 @@
-# Invest Connector Configuration
-# Copy to config.yaml and customize
-# Location: ~/.config/invest-connector/config.yaml (Linux/macOS)
-#           %APPDATA%\invest-connector\config.yaml (Windows)
+# Invest settings, with every setting the engine uses and its default.
+#
+# You do not need this file: `invest` creates one and the settings page edits it.
+# Location:  Windows      %APPDATA%\invest-connector\config.yaml
+#            Linux        ~/.config/invest-connector/config.yaml
+#            macOS        ~/Library/Application Support/invest-connector/config.yaml
+# A setting you leave out keeps its default.
 
 general:
-  data_dir: "~/.invest-connector"  # Auto-expanded to full path
-  log_level: "INFO"                # DEBUG, INFO, WARN, ERROR
-  timezone: "UTC"                  # IANA timezone
-  run_id_prefix: "invest"
+  # data_dir: "~/invest-data"      # another folder for the portfolio, alerts and analyses
+  log_level: "INFO"                # ERROR, WARN, INFO, DEBUG
 
 portfolio:
-  base_currency: "USD"
-  rebalance_threshold_pct: 5.0
-  min_cash_reserve_pct: 5.0
+  base_currency: "USD"             # every value is converted to this currency
+  min_cash_reserve_pct: 5.0        # share of the portfolio kept as cash
   max_positions: 30
 
-market_data:
-  primary_provider: "yahoo"        # yahoo, alpha_vantage, finnhub, polygon
-  fallback_providers: ["alpha_vantage", "finnhub"]
-  cache_ttl_seconds: 300
-  rate_limit_per_minute: 60
-  enable_premarket: true
-  enable_afterhours: true
+broker:
+  default: "Trading212 Demo"
+  accounts:                        # only trading212 can be synced in this version
+    - name: "Trading212 Demo"
+      kind: "trading212"
+      enabled: false
+      demo: true
+      base_url: "https://demo.trading212.com/api/v0"  # live: https://live.trading212.com/api/v0
+      api_key: ""                  # better typed on the settings page
+      api_secret: ""
+      readonly: true               # never send orders through this account
+      timeout_seconds: 30
 
-signals:
-  lookback_days: 252
-  min_signal_strength: 0.3
-  enable_technical: true
-  enable_fundamental: true
-  enable_sentiment: true
-  enable_ml: false
-  ml_model_path: null
-  rsi_period: 14
-  rsi_oversold: 30.0
-  rsi_overbought: 70.0
-  macd_fast: 12
-  macd_slow: 26
-  macd_signal: 9
-  bb_period: 20
-  bb_std_dev: 2.0
-  ma_short: 50
-  ma_long: 200
+trading:
+  paper_trading: true              # true = nothing can ever be ordered
+  max_daily_loss_pct: 2.0          # no buy proposals after this loss in a day; 0 = off
+  min_order_value: 10.0
+  enable_fractional: true
 
 risk:
   max_position_pct: 10.0
-  max_sector_pct: 25.0
-  max_correlation: 0.7
-  stop_loss_pct: 8.0
-  trailing_stop_pct: 5.0
+  stop_loss_pct: 8.0               # warn when a position loses this much; 0 = off
+  trailing_stop_pct: 5.0           # default for new alerts; 0 = off
   max_daily_trades: 10
-  var_confidence: 0.95
-  var_horizon_days: 1
 
-trading:
-  paper_trading: true              # ALWAYS true for safety, change explicitly
-  max_daily_loss_pct: 2.0
-  max_open_orders: 20
-  order_timeout_seconds: 300
-  slippage_tolerance_bps: 10
-  enable_fractional: true
-  min_order_value: 10.0
+signals:
+  enable_technical: true
+  min_signal_strength: 0.3         # 0 to 1
+  lookback_days: 252               # trading days; at least ma_long
+  rsi_period: 14
+  rsi_oversold: 30.0
+  rsi_overbought: 70.0
+  ma_short: 50
+  ma_long: 200
 
-broker:
-  # Named accounts; add as many as you need (e.g. a demo and a live Trading212 account).
-  default: "Trading212 Demo"
-  accounts:
-    - name: "Trading212 Demo"
-      kind: "trading212"            # trading212 | alpaca | ibkr
-      enabled: true
-      api_key: ""                  # Set in the plugin settings page
-      api_secret: ""
-      base_url: "https://demo.trading212.com/api/v0"
-      demo: true
-      host: "127.0.0.1"
-      port: 4002
-      client_id: 1
-      readonly: true
-      timeout_seconds: 30
-    - name: "Alpaca Paper"
-      kind: "alpaca"
-      enabled: false
-      api_key: ""
-      api_secret: ""
-      base_url: "https://paper-api.alpaca.markets"
-      demo: true
-      host: "127.0.0.1"
-      port: 4002
-      client_id: 1
-      readonly: true
-      timeout_seconds: 30
-    - name: "IBKR"
-      kind: "ibkr"
-      enabled: false
-      api_key: ""
-      api_secret: ""
-      base_url: ""
-      demo: false
-      host: "127.0.0.1"
-      port: 4002
-      client_id: 1
-      readonly: true
-      timeout_seconds: 30
+alerts:
+  default_take_profit: 500.0
+  default_stop_loss: -100.0
+
+news:
+  lookahead_hours: 28              # how many past hours of news to show
+  track_symbols: []                # followed in addition to your holdings
+
+pie_builder:
+  default_risk_profile: "moderate" # conservative, moderate, aggressive
+  max_stocks: 10
+  preferred_sectors: []            # technology, healthcare, financials, consumer, industrials, energy, etf
+  excluded_symbols: []
+
+market_data:
+  primary_provider: "yahoo"        # the only one in this version
+  cache_ttl_seconds: 300
 
 reporting:
-  output_dir: "~/.invest-connector/reports"
-  template_dir: null
-  formats: ["markdown", "json", "html"]
-  include_charts: true
-  chart_theme: "dark"
-  retention_days: 90
-
-storage:
-  backend: "sqlite"
-  sqlite_path: "~/.invest-connector/invest.db"
-  redis_url: null
-  backup_enabled: true
-  backup_interval_hours: 24
-  backup_retention_days: 30
-
-providers:
-  lm_studio:
-    base_url: "http://localhost:1234/v1"
-    api_key: null
-    models: []
-    timeout_seconds: 120
-  ollama:
-    base_url: "http://localhost:11434"
-    models: []
-    timeout_seconds: 120
-  openai:
-    api_key: null
-    base_url: null
-    organization: null
-    models: ["gpt-4o", "gpt-4o-mini"]
-    timeout_seconds: 60
-  anthropic:
-    api_key: null
-    base_url: null
-    models: ["claude-3-5-sonnet", "claude-3-5-haiku"]
-    timeout_seconds: 60
-  google:
-    api_key: null
-    base_url: null
-    models: ["gemini-1.5-pro", "gemini-1.5-flash"]
-    timeout_seconds: 60
-  preferred: "lm_studio"
-  fallback_chain: ["lm_studio", "ollama"]
-
-earnings:
-  enabled: true
-  lookahead_days: 7
-  track_holdings_only: true
-  alert_on_surprise: true
-  surprise_threshold_pct: 5.0
-
-notifications:
-  enabled: false
-  email:
-    smtp_host: "smtp.gmail.com"
-    smtp_port: 587
-    username: ""
-    password: null
-    from: ""
-    to: []
-    use_tls: true
-  webhook:
-    url: null
-    secret: null
-    timeout_seconds: 10
-  desktop: true
-  urgent_only: true
-
-advanced:
-  enable_experimental: false
-  debug_mode: false
-  profile_performance: false
-  custom_signal_weights: null
-  custom_risk_models: []
+  # output_dir: "~/invest-reports" # another folder for the reports
+  formats: ["markdown", "json"]

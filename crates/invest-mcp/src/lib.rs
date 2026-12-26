@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use invest_core::{AlertRule, AlertStore, EngineConfig, InvestEngine};
+use invest_core::{money, money_signed, AlertRule, EarningsTracker, EngineConfig, InvestEngine};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
 
@@ -113,6 +113,10 @@ impl McpServer {
         }
     }
 
+    fn currency(&self) -> &str {
+        &self.engine.config().portfolio.base_currency
+    }
+
     async fn call_tool(&self, name: &str, args: Value) -> anyhow::Result<String> {
         match name {
             "analyze" => {
@@ -140,8 +144,8 @@ impl McpServer {
             "health_check" => {
                 let h = self.engine.health_check().await?;
                 let mut out = format!(
-                    "Portfolio Value: ${:.2}\nPositions: {}\nLast Update: {}\nMarket Data Fresh: {}\nConnectivity: {}",
-                    h.portfolio_value, h.positions_count, h.last_update, h.market_data_fresh,
+                    "Portfolio Value: {}\nPositions: {}\nLast Update: {}\nMarket Data Fresh: {}\nConnectivity: {}",
+                    money(h.portfolio_value, self.currency()), h.positions_count, h.last_update, h.market_data_fresh,
                     if h.connectivity_ok { "OK" } else { "FAILED" }
                 );
                 if !h.warnings.is_empty() {
@@ -155,18 +159,21 @@ impl McpServer {
                     .get("detail")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                let cur = p.base_currency.as_str();
                 let mut out = format!(
-                    "Total Value: ${:.2}\nCash: ${:.2}\nInvested: ${:.2}\nUnrealized P&L: ${:+.2}\nDay Change: ${:+.2} ({:+.2}%)\nPositions: {}",
-                    p.total_value, p.cash, p.invested, p.unrealized_pnl, p.day_change, p.day_change_pct, p.positions.len()
+                    "Total Value: {}\nCash: {}\nInvested: {}\nUnrealized P&L: {}\nDay Change: {} ({:+.2}%)\nPositions: {}",
+                    money(p.total_value, cur), money(p.cash, cur), money(p.invested, cur),
+                    money_signed(p.unrealized_pnl, cur), money_signed(p.day_change, cur),
+                    p.day_change_pct, p.positions.len()
                 );
                 if detail {
                     for (sym, pos) in &p.positions {
                         out.push_str(&format!(
-                            "\n  {}: {} shares @ ${:.2} = ${:.2} ({:+.2}%)",
+                            "\n  {}: {} shares @ {} = {} ({:+.2}%)",
                             sym,
                             pos.quantity,
-                            pos.current_price,
-                            pos.market_value,
+                            money(pos.current_price, &pos.currency),
+                            money(pos.market_value, cur),
                             pos.unrealized_pnl_pct
                         ));
                     }
@@ -254,7 +261,12 @@ impl McpServer {
                 let m = self.engine.market_data.fetch_snapshot(&p).await?;
                 let signals = self.engine.signal_engine.generate(&p, &m).await?;
                 let r = self.engine.risk_manager.assess(&p, &signals).await?;
-                let mut out = format!("Risk Score: {:.1}/100\nMax Position: {:.1}%\nSector Concentration: {:.1}%\nVaR 95% 1d: ${:.2}\nLiquidity: {:.1}/100", r.portfolio_risk_score, r.max_position_risk, r.sector_concentration, r.var_95_1d, r.liquidity_score);
+                let mut out = format!(
+                    "Risk Score: {:.1}/100\nLargest Position: {:.1}%\nVaR 95% 1d (rough, assumes 15% yearly volatility): {}",
+                    r.portfolio_risk_score,
+                    r.max_position_risk,
+                    money(r.var_95_1d, &p.base_currency)
+                );
                 for v in &r.violations {
                     out.push_str(&format!("\n  [{:?}] {}", v.severity, v.message));
                 }
@@ -269,7 +281,7 @@ impl McpServer {
                     .check_upcoming(&p, days as u32)
                     .await?;
                 if events.is_empty() {
-                    return Ok(format!("No upcoming earnings in {} days.", days));
+                    return Ok(EarningsTracker::UNAVAILABLE.into());
                 }
                 Ok(events
                     .iter()
@@ -345,61 +357,42 @@ impl McpServer {
                     .get("account")
                     .and_then(|v| v.as_str())
                     .unwrap_or("all");
-                let names = if account == "all" {
-                    self.engine.broker_manager.names()
-                } else {
-                    vec![account.to_string()]
-                };
-                if names.is_empty() {
-                    anyhow::bail!("No broker configured");
-                }
-                let mut out = String::new();
-                let mut total = 0usize;
-                let mut checked = 0usize;
-                let mut failures = 0usize;
-                let mut first_success = true;
-                for name in names {
-                    checked += 1;
-                    match self
-                        .engine
-                        .sync_broker_into_portfolio(&name, first_success)
-                        .await
-                    {
-                        Ok((count, cash)) => {
-                            first_success = false;
-                            total += count;
-                            out.push_str(&format!(
-                                "\n[{}] {} positions, cash ${:.2}",
-                                name, count, cash
-                            ));
-                        }
-                        Err(e) if account == "all" => {
-                            failures += 1;
-                            out.push_str(&format!("\n[{}] failed: {}", name, e));
-                        }
-                        Err(e) => return Err(e),
-                    }
+                let only = Some(account).filter(|name| *name != "all");
+                let results = self.engine.sync_accounts(only).await?;
+                let lines: Vec<String> = results
+                    .iter()
+                    .map(|r| match &r.error {
+                        Some(e) => format!("[{}] failed: {}", r.account, e),
+                        None => format!(
+                            "[{}] {} positions, cash {}",
+                            r.account,
+                            r.positions,
+                            money(r.cash, &r.currency)
+                        ),
+                    })
+                    .collect();
+                let failed = results.iter().filter(|r| r.error.is_some()).count();
+                if failed == results.len() {
+                    anyhow::bail!("Nothing was synced. {}", lines.join("; "));
                 }
                 Ok(format!(
-                    "Synced {} positions from {} broker(s), {} failed:{}",
-                    total, checked, failures, out
+                    "Synced {} positions from {} account(s), {} failed:\n{}",
+                    results.iter().map(|r| r.positions).sum::<usize>(),
+                    results.len() - failed,
+                    failed,
+                    lines.join("\n")
                 ))
             }
             "build_pie" => {
+                let pie = &self.engine.config().pie_builder;
                 let risk = args
                     .get("risk_profile")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("moderate");
-                if !matches!(risk, "conservative" | "moderate" | "aggressive") {
-                    anyhow::bail!(
-                        "Unknown risk profile '{}'. Use conservative, moderate or aggressive.",
-                        risk
-                    );
-                }
+                    .unwrap_or(&pie.default_risk_profile);
                 let max_stocks = args
                     .get("max_stocks")
                     .and_then(|v| v.as_u64())
-                    .unwrap_or(10) as usize;
+                    .map_or(pie.max_stocks, |v| v as usize);
                 let str_list = |k: &str| -> Vec<String> {
                     args.get(k)
                         .and_then(|v| v.as_array())
@@ -410,9 +403,13 @@ impl McpServer {
                         })
                         .unwrap_or_default()
                 };
-                let sectors = str_list("preferred_sectors");
+                let mut sectors = str_list("preferred_sectors");
+                if sectors.is_empty() {
+                    sectors = pie.preferred_sectors.clone();
+                }
                 let preferred = str_list("preferred_symbols");
-                let excluded = str_list("excluded_symbols");
+                let mut excluded = str_list("excluded_symbols");
+                excluded.extend(pie.excluded_symbols.iter().cloned());
 
                 let plan = self
                     .engine
@@ -440,23 +437,24 @@ impl McpServer {
                     .get("symbol")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("symbol required"))?;
-                let tp = decimal_arg(&args, "take_profit")?.unwrap_or(Decimal::from(500));
-                let sl = decimal_arg(&args, "stop_loss")?.unwrap_or(Decimal::from(-100));
-                let trailing = decimal_arg(&args, "trailing_stop")?;
-                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
-                let mut rule = AlertRule::with_defaults(symbol, tp, sl);
-                rule.trailing_stop_pct = trailing;
-                store.set(rule).await;
+                let tp = decimal_arg(&args, "take_profit")?;
+                let mut rule = AlertRule::from_config(symbol, self.engine.config());
+                rule.take_profit = tp.or(rule.take_profit);
+                rule.stop_loss = decimal_arg(&args, "stop_loss")?.or(rule.stop_loss);
+                rule.trailing_stop_pct =
+                    decimal_arg(&args, "trailing_stop")?.or(rule.trailing_stop_pct);
+                let (tp, sl, trailing) = (rule.take_profit, rule.stop_loss, rule.trailing_stop_pct);
+                self.engine.alert_store().set(rule).await?;
                 Ok(format!(
                     "Alert set for {}: TP {}, SL {}, trailing {}",
                     symbol,
-                    fmt_amount(Some(tp)),
-                    fmt_amount(Some(sl)),
+                    fmt_amount(tp),
+                    fmt_amount(sl),
                     fmt_percent(trailing)
                 ))
             }
             "check_alerts" => {
-                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
+                let store = self.engine.alert_store();
                 let p = self.engine.portfolio.refresh().await?;
                 let hits = store.check(&p.positions).await;
                 if hits.is_empty() {
@@ -469,7 +467,7 @@ impl McpServer {
                     .join("\n"))
             }
             "list_alerts" => {
-                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
+                let store = self.engine.alert_store();
                 let mut rules = store.list().await;
                 rules.sort_by(|a, b| a.symbol.cmp(&b.symbol));
                 if rules.is_empty() {
@@ -495,15 +493,20 @@ impl McpServer {
                     .get("symbol")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("symbol required"))?;
-                let store = AlertStore::new(self.engine.config().general.data_dir.clone());
-                if store.remove(symbol).await {
+                let store = self.engine.alert_store();
+                if store.remove(symbol).await? {
                     Ok(format!("Alert removed for {}.", symbol))
                 } else {
                     Ok(format!("No alert rule for {}.", symbol))
                 }
             }
             "get_news" => {
-                let hours = args.get("hours").and_then(|v| v.as_u64()).unwrap_or(28) as u32;
+                let hours = args
+                    .get("hours")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(self.engine.config().news.lookahead_hours)
+                    .clamp(1, 720);
                 let mut syms: Vec<String> = args
                     .get("symbols")
                     .and_then(|v| v.as_array())
@@ -514,8 +517,7 @@ impl McpServer {
                     })
                     .unwrap_or_default();
                 if syms.is_empty() {
-                    let p = self.engine.portfolio.refresh().await?;
-                    syms = p.positions.keys().cloned().collect();
+                    syms = self.engine.news_symbols().await?;
                 }
                 if syms.is_empty() {
                     return Ok("No symbols and no positions to check.".into());
@@ -541,9 +543,7 @@ impl McpServer {
             "tax_harvest" => {
                 let tax_args: invest_core::tax::TaxArgs = serde_json::from_value(args.clone())
                     .map_err(|e| anyhow::anyhow!("invalid tax arguments: {e}"))?;
-                let p = self.engine.portfolio.refresh().await?;
-                let plan =
-                    invest_core::tax::plan_harvest(&p.positions, &tax_args, chrono::Utc::now());
+                let plan = self.engine.tax_plan(&tax_args).await?;
                 if args.get("format").and_then(|v| v.as_str()) == Some("json") {
                     Ok(serde_json::to_string_pretty(&plan)?)
                 } else {
@@ -589,7 +589,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "check_earnings",
-            "description": "Check upcoming earnings for portfolio holdings",
+            "description": "Check upcoming earnings for portfolio holdings. This version has no source of earnings dates and says so.",
             "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "default": 7 } } }
         }),
         json!({
@@ -599,7 +599,7 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "sync_broker",
-            "description": "Sync positions from broker accounts: one named account, or all configured accounts",
+            "description": "Sync positions from broker accounts: one named account, or every account that is switched on",
             "inputSchema": { "type": "object", "properties": { "account": { "type": "string", "description": "Name of the account to sync, as shown in the settings UI, or all to sync every account", "default": "all" } } }
         }),
         json!({
@@ -608,18 +608,17 @@ fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "risk_profile": { "type": "string", "enum": ["conservative", "moderate", "aggressive"] },
-                    "max_stocks": { "type": "integer", "default": 10 },
+                    "risk_profile": { "type": "string", "enum": ["conservative", "moderate", "aggressive"], "description": "Default from the settings" },
+                    "max_stocks": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default from the settings" },
                     "preferred_sectors": { "type": "array", "items": { "type": "string" } },
                     "preferred_symbols": { "type": "array", "items": { "type": "string" } },
                     "excluded_symbols": { "type": "array", "items": { "type": "string" } }
-                },
-                "required": ["risk_profile"]
+                }
             }
         }),
         json!({
             "name": "set_alert",
-            "description": "Set boundary alerts for a position: take profit (default +500), stop loss (default -100), trailing stop %",
+            "description": "Set boundary alerts for a position: take profit, stop loss, trailing stop %. Omitted limits use the defaults from the settings.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -648,11 +647,11 @@ fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "get_news",
-            "description": "Recent news (default last 28 hours) for portfolio or given symbols",
+            "description": "Recent news for the portfolio and followed symbols, or for the given symbols",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "hours": { "type": "integer", "default": 28 },
+                    "hours": { "type": "integer", "description": "How many past hours; default from the settings (28)" },
                     "symbols": { "type": "array", "items": { "type": "string" } }
                 }
             }
@@ -706,15 +705,20 @@ fn format_report_html(report: &invest_core::Report) -> String {
     ));
 
     let ps = &report.portfolio_summary;
+    let cur = ps.base_currency.as_str();
     h.push_str("<h2>Portfolio</h2>\n<dl>\n");
     for (label, value) in [
-        ("Total", format!("${:.2}", ps.total_value)),
-        ("Cash", format!("${:.2}", ps.cash)),
-        ("Invested", format!("${:.2}", ps.invested)),
-        ("Unrealized P&L", format!("${:+.2}", ps.unrealized_pnl)),
+        ("Total", money(ps.total_value, cur)),
+        ("Cash", money(ps.cash, cur)),
+        ("Invested", money(ps.invested, cur)),
+        ("Unrealized P&L", money_signed(ps.unrealized_pnl, cur)),
         (
             "Day change",
-            format!("${:+.2} ({:+.2}%)", ps.day_change, ps.day_change_pct),
+            format!(
+                "{} ({:+.2}%)",
+                money_signed(ps.day_change, cur),
+                ps.day_change_pct
+            ),
         ),
         ("Positions", ps.positions_count.to_string()),
     ] {
@@ -730,11 +734,11 @@ fn format_report_html(report: &invest_core::Report) -> String {
         h.push_str("<h2>Top Holdings</h2>\n<table>\n<tr><th>Symbol</th><th>Value</th><th>Weight</th><th>P&amp;L</th><th>P&amp;L %</th></tr>\n");
         for hold in &ps.top_holdings {
             h.push_str(&format!(
-                "<tr><td>{}</td><td>${:.2}</td><td>{:.1}%</td><td>${:+.2}</td><td>{:+.2}%</td></tr>\n",
+                "<tr><td>{}</td><td>{}</td><td>{:.1}%</td><td>{}</td><td>{:+.2}%</td></tr>\n",
                 escape_html(&hold.symbol),
-                hold.market_value,
+                escape_html(&money(hold.market_value, cur)),
                 hold.weight_pct,
-                hold.unrealized_pnl,
+                escape_html(&money_signed(hold.unrealized_pnl, cur)),
                 hold.unrealized_pnl_pct
             ));
         }
@@ -764,13 +768,8 @@ fn format_report_html(report: &invest_core::Report) -> String {
     h.push_str("<h2>Risk</h2>\n<dl>\n");
     for (label, value) in [
         ("Score", format!("{:.1}/100", ra.portfolio_risk_score)),
-        ("Max position", format!("{:.1}%", ra.max_position_risk)),
-        (
-            "Sector concentration",
-            format!("{:.1}%", ra.sector_concentration),
-        ),
-        ("VaR 95% 1d", format!("${:.2}", ra.var_95_1d)),
-        ("Liquidity", format!("{:.1}/100", ra.liquidity_score)),
+        ("Largest position", format!("{:.1}%", ra.max_position_risk)),
+        ("VaR 95% 1d (rough)", money(ra.var_95_1d, cur)),
     ] {
         h.push_str(&format!(
             "<dt>{}</dt><dd>{}</dd>\n",
@@ -784,7 +783,7 @@ fn format_report_html(report: &invest_core::Report) -> String {
         h.push_str("<h2>Decisions</h2>\n<table>\n<tr><th>Symbol</th><th>Action</th><th>Qty</th><th>Price</th><th>Priority</th><th>Rationale</th></tr>\n");
         for dec in &report.decisions {
             h.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>${:.2}</td><td>{}</td><td>{}</td></tr>\n",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.2}</td><td>{}</td><td>{}</td></tr>\n",
                 escape_html(&dec.symbol),
                 escape_html(&dec.action),
                 dec.quantity,

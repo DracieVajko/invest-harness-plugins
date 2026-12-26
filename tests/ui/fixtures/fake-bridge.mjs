@@ -2,12 +2,12 @@
 // The real bridge is main.js <-> worker.cjs <-> invest-mcp; UI tests run the
 // actual settings.html/settings-ui.js against this deterministic in-page fake.
 
+export const MASK = '••••••••';
+
+// What the engine sends: every setting filled in, stored keys masked.
 export const DEFAULT_CONFIG = {
-  general: {
-    data_dir: 'C:\\Users\\Randall\\AppData\\Roaming\\invest-connector',
-    log_level: 'INFO',
-    timezone: 'UTC',
-  },
+  general: { data_dir: 'C:\\data\\invest-connector', log_level: 'INFO' },
+  portfolio: { base_currency: 'USD', min_cash_reserve_pct: 5 },
   broker: {
     default: 'Trading212',
     accounts: [
@@ -19,54 +19,18 @@ export const DEFAULT_CONFIG = {
         api_secret: null,
         base_url: 'https://live.trading212.com/api/v0',
         demo: false,
-        host: '127.0.0.1',
-        port: 4002,
-        client_id: 1,
         readonly: true,
         timeout_seconds: 30,
       },
     ],
   },
-  alerts: {
-    default_take_profit: 500,
-    default_stop_loss: -100,
-    check_interval_minutes: 15,
-  },
-  risk: {
-    trailing_stop_pct: 5,
-    max_position_pct: 10,
-    max_sector_pct: 25,
-    stop_loss_pct: 8,
-    max_daily_trades: 10,
-  },
-  news: {
-    lookahead_hours: 28,
-    enabled_yahoo: true,
-    enabled_alpha_vantage: false,
-    enabled_finnhub: false,
-    track_symbols: [],
-  },
-  pie_builder: {
-    default_risk_profile: 'moderate',
-    max_stocks: 20,
-    preferred_sectors: [],
-    excluded_symbols: [],
-  },
-  market_data: { primary_provider: 'yahoo', cache_ttl_seconds: 300 },
-  signals: {
-    lookback_days: 252,
-    min_signal_strength: 0.3,
-    enable_technical: true,
-    enable_fundamental: false,
-    enable_sentiment: false,
-    enable_ml: false,
-  },
-  trading: {
-    paper_trading: true,
-    min_order_value: 10,
-    slippage_tolerance_bps: 10,
-  },
-  reporting: { multi_run_per_day: true, run_schedule: '0 6,12,18 * * *' },
+  alerts: { default_take_profit: 500, default_stop_loss: -100 },
+  risk: { trailing_stop_pct: 5, max_position_pct: 10, stop_loss_pct: 8, max_daily_trades: 10 },
+  news: { lookahead_hours: 28, track_symbols: [] },
+  pie_builder: { default_risk_profile: 'moderate', max_stocks: 10, preferred_sectors: [], excluded_symbols: [] },
+  market_data: { cache_ttl_seconds: 300 },
+  signals: { lookback_days: 252, min_signal_strength: 0.3, enable_technical: true },
+  trading: { paper_trading: true, max_daily_loss_pct: 2, min_order_value: 10 },
 };
 
 export const cloneConfig = (patch) => {
@@ -107,6 +71,7 @@ export async function installFakeBridge(page, options = {}) {
     statusError: options.statusError ?? null,
     healthError: options.healthError ?? null,
     initialAlerts: options.initialAlerts ? structuredClone(options.initialAlerts) : [],
+    mask: MASK,
     brokerResult: options.brokerResult ?? 'Synced 0 positions from 1 broker(s), 0 failed',
   };
 
@@ -163,8 +128,21 @@ export async function installFakeBridge(page, options = {}) {
               respond({ ok: false, error: { message: opts.writeError } });
             } else {
               window.__writes.push(copy(args));
-              window.__config = copy(args);
-              respond({ ok: true });
+              // Like the engine: only what was sent changes, keys come back masked.
+              for (const [section, values] of Object.entries(copy(args.config))) {
+                if (section !== 'broker') {
+                  Object.assign((window.__config[section] ??= {}), values);
+                  continue;
+                }
+                const stored = window.__config.broker.accounts;
+                values.accounts = values.accounts.map(({ was, ...sent }) => {
+                  const account = { ...stored.find((a) => a.name === was), ...sent };
+                  for (const key of ['api_key', 'api_secret']) if (account[key]) account[key] = opts.mask;
+                  return account;
+                });
+                window.__config.broker = values;
+              }
+              respond({ ok: true, config: copy(window.__config) });
             }
           } else if (msg.action === 'status') {
             if (opts.statusError) respond({ ok: false, error: { message: opts.statusError } });

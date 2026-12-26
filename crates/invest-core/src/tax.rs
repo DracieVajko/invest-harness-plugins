@@ -289,7 +289,7 @@ pub fn plan_harvest(
         "Informational estimate for Slovak tax residents, not tax advice - confirm with a tax advisor.".into(),
         "Only securities held one year or less (sale on or before the 1-year anniversary) are in the taxable bucket; longer-held positions are not represented.".into(),
         "Realized gains and losses must come from your broker's tax report; open positions do not count until sold.".into(),
-        "Amounts are in the account currency; the SK tax return requires EUR values converted per the tax rules.".into(),
+        "Open positions are converted to EUR at the current market rate; the tax return needs the exchange rates set by the tax rules.".into(),
     ];
     if as_of > deadline {
         notes.push(format!(

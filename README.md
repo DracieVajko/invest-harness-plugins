@@ -1,156 +1,155 @@
-# Invest Harness Plugins
+# Invest
 
-Portfolio assistant for **every harness**: a Cindy plugin, an MCP server for Claude, Codex, Cursor and any other MCP client, and a standalone CLI (`invest`) for Windows, macOS and Linux. Everything runs on your own machine - one shared Rust engine does the analysis, no cloud model is required.
+See your Trading 212 portfolio on your own computer: value, risk, simple buy and sell signals, alerts, news and an estimate of Slovak tax. Invest proposes and warns; it has no button or command that sends an order.
 
-Part of the Invest family:
+Use it three ways, all with the same Rust engine:
 
-- [Trading212-AI-Assistant](https://github.com/DracieVajko/Trading212-AI-Assistant) - the standalone PC app (Windows, macOS, Linux)
-- **invest-harness-plugins** (this repo) - Cindy plugin + MCP servers for agent harnesses
+- **Page in your browser** (`invest`): Slovak and English, light and dark.
+- **AI assistants**: an MCP server for Claude, Codex, Cursor and other MCP clients.
+- **Cindy plugin** (`cindy-plugin/`).
 
-Same engine and shared data format, different harnesses.
+![Overview](docs/showcase/overview-light.png)
 
-## Showcase
-
-![Invest WebUI tour](docs/showcase/webui-tour.gif)
-
-| WebUI - overview (dark) | WebUI - overview (light) |
+| Portfolio | Analysis |
 |---|---|
-| ![Overview dark](docs/showcase/webui-overview-dark.png) | ![Overview light](docs/showcase/webui-overview-light.png) |
+| ![Portfolio](docs/showcase/portfolio.png) | ![Analysis](docs/showcase/analysis.png) |
 
-| WebUI - settings | Cindy plugin settings |
+| Dark, Slovak | Settings |
 |---|---|
-| ![Settings](docs/showcase/webui-settings-dark.png) | ![Plugin settings](docs/showcase/plugin-settings.png) |
+| ![Dark theme in Slovak](docs/showcase/overview-dark-sk.png) | ![Settings](docs/showcase/settings.png) |
 
-The mobile layout reflows to one column: ![Mobile](docs/showcase/webui-overview-mobile.png)
-
-The PC console (desktop app) is documented in
-[Trading212-AI-Assistant](https://github.com/DracieVajko/Trading212-AI-Assistant).
+The pictures show invented data. `node scripts/showcase.mjs` makes them again.
 
 ## Install
 
-### Cindy plugin
+There is no release yet. After the first one, [Releases](https://github.com/DracieVajko/invest-harness-plugins/releases) will have these files, and you will not need Rust:
 
-Install **Invest Connector** from the Cindy Plugin Manager (the plugin is listed in the public marketplace). For development, install the local source through Forge:
+| Computer | File |
+|---|---|
+| Windows | `invest-windows-x86_64.zip` |
+| Mac with Apple chip | `invest-macos-aarch64.tar.gz` |
+| Mac with Intel chip | `invest-macos-x86_64.tar.gz` |
+| Linux | `invest-linux-x86_64.tar.gz` or `invest-linux-aarch64.tar.gz` |
 
-```bash
-# from this repo, in Cindy
-ghost_forge_install(dir="D:\\AI\\Plugins\\invest-harness-plugins\\cindy-plugin")
-```
+1. Unpack the file.
+2. Windows: double-click `invest.exe`. Mac and Linux: run `./invest` in a terminal in that folder.
+3. The page opens in your browser. The first start creates the settings.
 
-Requires Cindy 0.1.143+. The plugin opens its settings page in Cindy, where you can configure brokers, alerts and the engine options.
+The programs are not signed, so the system warns you the first time:
 
-### Standalone CLI (PC) and local WebUI
+- **Windows** (SmartScreen): *More info* → *Run anyway*.
+- **macOS** (Gatekeeper): try to open it once, then *System Settings* → *Privacy & Security* → *Open Anyway*.
 
-```bash
-cargo build --release
-./target/release/invest --help                  # analyze, portfolio, market, trade, pie, alerts, ...
-./target/release/invest init                    # config + keys in the user profile
-./target/release/invest health
+Each file has a `.sha256` next to it to check the download (`Get-FileHash file` on Windows, `shasum -a 256 file` elsewhere).
 
-# Local WebUI: overview widgets, portfolio charts, every setting, scheduling,
-# reports, training-data export/merge and update check in the browser.
-./target/release/invest serve                   # http://127.0.0.1:8765/
-```
+**Updates:** *Help* → *Check for updates*, or `invest update`. Both ask GitHub for the newest version and give you the link. Nothing is downloaded or replaced by itself.
 
-`invest serve` binds to loopback and requires the `engine_api_key` from `internal_keys.json`
-(paste it in the WebUI's "API token" dialog); `--no-auth` is only accepted on a loopback bind.
-The CLI, the WebUI, the MCP servers and the plugin are built from this one workspace and share
-`crates/invest-core`, so a change to the engine applies to all of them at once.
+### Build it yourself
 
-### MCP server (Claude, Codex, Cursor, ...)
+With [Rust](https://rustup.rs) installed:
 
 ```bash
 cargo build --release
-
-# stdio transport
-./target/release/invest-mcp --config ~/.config/invest-connector/config.yaml
-
-# HTTP transport (POST JSON-RPC to /mcp, GET /health)
-./target/release/invest-mcp-http --config ~/.config/invest-connector/config.yaml --bind 127.0.0.1:8080
+./target/release/invest
 ```
 
-HTTP authentication:
+## Connect Trading 212
 
-- When `internal_keys.json` (written by `invest init`) contains `mcp_api_key`, every request must send `Authorization: Bearer <key>`; without a key the server refuses to start (fail closed).
-- `--no-auth` disables the check but is only accepted together with a loopback bind (`127.0.0.1`, `localhost`, `[::1]`).
-- Token comparison is constant-time.
+1. In the Trading 212 app: *Settings* → *API*, create a key and allow **reading only** (account data, portfolio).
+2. In Invest: *Settings* → *Broker accounts*. Choose practice or real account, enter the key and secret, save.
+3. *Overview* → *Sync broker*.
 
-## What's inside
+Alpaca and Interactive Brokers accounts can stay in the settings file, but this version cannot read them.
 
+## AI assistants (MCP)
+
+`invest-mcp` talks over stdio. Example for Claude Desktop (`claude_desktop_config.json`), Cursor (`.cursor/mcp.json`) and similar:
+
+```json
+{
+  "mcpServers": {
+    "invest": { "command": "C:\\Invest\\invest-mcp.exe" }
+  }
+}
 ```
-cindy-plugin/           Cindy plugin: ghost.json, main.js (sandbox bridge),
-                        settings.html + settings-ui.js, node/worker.cjs, bin/invest-mcp.exe
-crates/invest-mcp/      MCP server: stdio (invest-mcp) + HTTP (invest-mcp-http)
-crates/invest-cli/      Standalone CLI (invest): analyze, portfolio, trade, pie, alerts, daemon, init, serve
-crates/invest-webui/    Local WebUI (axum): JSON API + embedded HTML/CSS/JS console
-crates/invest-core/     Shared engine library (market data, portfolio, signals, risk, reports)
-skills/                 Cindy skill
-tests/js/               Plugin unit tests (node --test)
-tests/ui/               Playwright: functional, security probes, axe a11y, responsive, visual
-.github/workflows/      CI: rust, js, ui-smoke, ui-regression, security
+
+Claude Code: `claude mcp add invest -- /path/to/invest-mcp`
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.invest]
+command = "/path/to/invest-mcp"
 ```
 
-## MCP tools (16)
+`invest-mcp-http` offers the same over HTTP (`POST /mcp` on `127.0.0.1:8080`). Every request needs `Authorization: Bearer <mcp_api_key>`; `invest init` creates the key in `internal_keys.json` next to the settings. Without a key the server does not start. `--no-auth` works only on this computer (loopback).
 
-`analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`, `tax_harvest`.
+Tools (16): `analyze`, `health_check`, `get_portfolio`, `get_market_overview`, `generate_signals`, `assess_risk`, `check_earnings`, `get_reports`, `sync_broker`, `build_pie`, `set_alert`, `list_alerts`, `check_alerts`, `remove_alert`, `get_news`, `tax_harvest`.
+
+What the assistant reads from these tools is processed by the assistant you chose, which may run in the cloud.
 
 ## Cindy plugin
 
-Tools (16): `invest_status`, `invest_health`, `invest_portfolio`, `invest_market`, `invest_signals`, `invest_risk`, `invest_earnings`, `invest_alerts`, `invest_news`, `invest_broker_sync`, `invest_reports`, `invest_build_pie`, `invest_analyze`, `invest_tax`, plus `config_read` and `config_write` (internal settings-page tools, not callable by the assistant).
+The plugin is not in a public marketplace. The Windows build also makes `invest-connector-<version>.cindy`; for development install the `cindy-plugin` folder and put `invest-mcp` into `cindy-plugin/bin`. Needs Cindy 0.1.143 or newer. Details: [cindy-plugin/README.md](cindy-plugin/README.md).
 
-`main.js` is sandbox code and never touches the engine directly: tool calls go to `node/worker.cjs`, which spawns the bundled `invest-mcp` binary and speaks JSON-RPC over stdio. `config_read`/`config_write` are handled by the worker (YAML file I/O) for the settings page only.
-
-### Slovak tax (SK) - `invest_tax` / `tax_harvest`
-
-Built for Slovak tax residents: an estimate of the tax and health contributions on
-securities held at most one year, plus a tax-loss harvesting plan for open losing
-positions. Inputs: realized short-term `realized_gains` and `realized_losses` from
-the broker tax report. A position is taxable until MORE than one calendar year has
-passed; the exact anniversary is still taxable, and the security must also have
-been admitted to a regulated market for more than one year (the tool assumes that
-for older listings). Defaults: 500 EUR exemption; 2026 progressive income tax
-19 / 25 / 30 / 35 % stacked on `other_taxable_income`; 16 % health contribution as
-in the press example (confirm applicability/rate with your health insurer). Losses
-only offset gains of the same type in the same year - an excess loss is
-disregarded (no carry-forward). The plan shows the tax/fee bill before and after
-selling eligible loss positions, how much of each loss is useful, and the
-deadline (31 December). Informational only - not tax advice.
-
-In the WebUI open the **Tax (SK)** tab. The MCP tool is `tax_harvest`
-(`format: markdown|json`); the plugin tool is `invest_tax`.
-
-## Configuration
-
-The engine config is YAML in your user profile:
-
-- Windows: `%APPDATA%\invest-connector\config.yaml`
-- Linux/macOS: `~/.config/invest-connector/config.yaml`
-
-It is written by `invest init` (standalone app) or by the Cindy settings page. `--config <path>` selects another file; without a file the engine uses safe defaults (paper trading on, no broker keys). Environment overrides use the `INVEST__` prefix with `__` for nesting, e.g. `INVEST__TRADING__PAPER_TRADING=false`.
-
-Broker API keys are stored in `config.yaml` (owner-only file permissions on POSIX) and are masked in the settings page. Positions, reports and runs live next to it in the data directory.
-
-## Privacy
-
-Everything is local. The engine only contacts Yahoo Finance (market data/news) and the broker API you configure (e.g. Trading212), using your own keys. No telemetry, no cloud model.
-
-## Tests
-
-See [README-TESTING.md](README-TESTING.md) for the tool selection, test architecture, quality gates and release checklist.
+## Command line
 
 ```bash
-cargo test --workspace          # 54 Rust tests (39 core + 5 MCP + 3 HTTP + 7 WebUI)
-npm run test:js                 # 9 plugin tests (main.js bridge/security, worker YAML, keyring argv safety)
-npm ci && npx playwright install --with-deps chromium firefox webkit
-npm run test:ui:smoke           # Chromium smoke (@smoke)
-npm run test:ui                 # full matrix: Chromium, Firefox, WebKit (+ Chromium visual baselines)
-                                 # settings UI + WebUI: functional, security, a11y, responsive, visual specs
-npm run test:ui:a11y            # WCAG 2.2 AA / keyboard / reduced-motion subset
-npm run test:ui:visual          # Chromium visual regression
-npm run test:ui:security        # hostile config/alert/error text (DOM XSS probes)
-cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
-cargo audit                    # 2 unmaintained-crate advisories, no known exploitable CVE
+invest                  # open the page
+invest sync             # read positions and cash from the broker
+invest analyze          # analysis with a saved report
+invest trade --help     # check a trade idea against your limits, sends nothing
+invest --help           # everything else
 ```
+
+## Settings
+
+Everything is on the *Settings* page. The file is `config.yaml`:
+
+- Windows: `%APPDATA%\invest-connector\`
+- macOS: `~/Library/Application Support/invest-connector/`
+- Linux: `~/.config/invest-connector/`
+
+[config.example.yaml](config.example.yaml) lists the settings the engine uses, with their defaults. `--config <file>` and `--data-dir <folder>` select other places. An environment variable such as `INVEST__GENERAL__LOG_LEVEL=DEBUG` wins over the file.
+
+## What the numbers mean
+
+- **Prices and news** come from Yahoo Finance's public website interface. It can be delayed or stop working.
+- **Signals** use RSI and moving averages of daily prices. They are not advice.
+- **Likely worst day** (VaR) and **correlation** are rough rules of thumb. They assume average market movement and are not measured from your shares.
+- **Earnings dates**: there is no source for them in this version, and the tool says so.
+- **Slovak tax** (`invest_tax`, `tax_harvest`, page *Slovak tax*): income tax 19 / 25 / 30 / 35 % for 2026 and 16 % health contribution on shares sold within one year, after the 500 € exemption. A share held exactly one year is still taxed. A loss lowers only profits of the same kind in the same year. Check the result and the health contribution with an adviser and your insurer.
+
+## Privacy and security
+
+- Invest contacts Yahoo Finance, Trading 212 (when you add an account) and GitHub (when you check for updates). No telemetry.
+- The page listens only on your computer and needs a key that `invest` passes to the browser by itself.
+- Trading 212 keys are stored **unencrypted** in `config.yaml`, readable by your user account. Use a read-only key.
+- Safe mode (paper trading) is on by default, and accounts are read-only by default. The engine library contains code that could send an order; no page, command or tool calls it.
+
+Last check: [SECURITY_AUDIT_REPORT.md](SECURITY_AUDIT_REPORT.md).
+
+## Development
+
+```
+crates/invest-core/     engine: prices, portfolio, signals, risk, tax, settings
+crates/invest-cli/      program `invest`
+crates/invest-webui/    the page and its API
+crates/invest-mcp/      MCP servers (stdio and HTTP)
+cindy-plugin/           Cindy plugin
+tests/                  plugin and browser tests
+```
+
+```bash
+cargo test --workspace
+npm ci && npx playwright install chromium firefox webkit
+npm run test:js
+npm run test:ui
+```
+
+More in [README-TESTING.md](README-TESTING.md). A tag `v<version>` builds and publishes a release; running the *Release* workflow by hand only builds the files.
+
+A separate project with a desktop app: [Trading212-AI-Assistant](https://github.com/DracieVajko/Trading212-AI-Assistant).
 
 ## License
 

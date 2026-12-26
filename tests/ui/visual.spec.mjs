@@ -144,7 +144,7 @@ test.describe('settings visual regression', () => {
 
       await ui.openTab('alerts');
       await ui.save('alerts');
-      await ui.expectToast('Saved to config.yaml.', 'ok');
+      await ui.expectToast('Settings saved.', 'ok');
       await expect(page).toHaveScreenshot('state-toast-success-light.png', { fullPage: true });
     }
   );

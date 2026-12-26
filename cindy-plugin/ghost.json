@@ -2,9 +2,9 @@
   "schemaVersion": 3,
   "id": "invest-connector",
   "name": "Invest Connector",
-  "description": "Portfolio analysis for your holdings: signals, risk, pie allocation, alerts, news, broker sync. Runs a local Rust engine (bundled MCP server) - no cloud model needed.",
-  "whenToUse": "Use when the user wants to analyze their portfolio, generate trading signals, assess risk, build a pie allocation, check boundary alerts, read recent news, sync a broker or read earlier reports.",
-  "version": "0.1.4",
+  "description": "Reads your Trading 212 portfolio and shows its value, risk, simple buy and sell signals, alerts, news and a Slovak tax estimate. The engine runs on this computer and never places orders.",
+  "whenToUse": "Use when the user wants to analyse their portfolio, see simple trading signals or risk, propose a pie, check alerts, read recent news, sync Trading 212, estimate Slovak tax or read earlier reports.",
+  "version": "0.2.0",
   "icon": "assets/icon.png",
   "minCindyVersion": "0.1.143",
   "entry": "main.js",
@@ -21,7 +21,7 @@
   "tools": [
     {
       "name": "invest_status",
-      "description": "Check engine status, configured brokers, data freshness, and connectivity. Call first when troubleshooting.",
+      "description": "Engine status, data freshness and connectivity. Call first when troubleshooting.",
       "parameters": {
         "type": "object",
         "properties": {}
@@ -101,7 +101,7 @@
     },
     {
       "name": "invest_risk",
-      "description": "Assess portfolio risk: VaR, concentration, correlation, leverage, liquidity.",
+      "description": "Portfolio risk: concentration, limits from the settings, and rough estimates of daily loss (VaR) and correlation. The estimates assume average market volatility; they are not measured from the holdings.",
       "parameters": {
         "type": "object",
         "properties": {}
@@ -109,7 +109,7 @@
     },
     {
       "name": "invest_earnings",
-      "description": "Check upcoming earnings for portfolio holdings.",
+      "description": "Upcoming earnings for portfolio holdings. This version has no source of earnings dates and says so.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -117,17 +117,13 @@
             "type": "integer",
             "description": "Lookahead window in days",
             "default": 7
-          },
-          "holdings_only": {
-            "type": "boolean",
-            "default": true
           }
         }
       }
     },
     {
       "name": "invest_build_pie",
-      "description": "Interactive pie allocation builder: scan market for candidates, review, allocate percentages.",
+      "description": "Propose a pie: scores a fixed list of well-known shares and ETFs and returns percentages that sum to 100. Nothing is saved or ordered; review the result with the user.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -138,12 +134,13 @@
               "moderate",
               "aggressive"
             ],
-            "description": "Risk profile for allocation"
+            "description": "Risk profile; default from the settings"
           },
           "max_stocks": {
             "type": "integer",
-            "description": "Maximum number of positions",
-            "default": 20
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Maximum number of positions; default from the settings"
           },
           "preferred_sectors": {
             "type": "array",
@@ -165,28 +162,13 @@
               "type": "string"
             },
             "description": "Symbols to exclude"
-          },
-          "target_allocation": {
-            "type": "object",
-            "description": "Pre-defined allocation: symbol -> percentage",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "interactive": {
-            "type": "boolean",
-            "description": "Run in interactive mode with user review steps",
-            "default": true
           }
-        },
-        "required": [
-          "risk_profile"
-        ]
+        }
       }
     },
     {
       "name": "invest_alerts",
-      "description": "Set, list, check or remove price alerts: take profit, stop loss, trailing stop.",
+      "description": "Set, list, check or remove alerts on the profit or loss of a held position.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -223,13 +205,13 @@
     },
     {
       "name": "invest_news",
-      "description": "Get recent news for portfolio or specific symbols (last 28-48 hours).",
+      "description": "Recent news for the portfolio and followed symbols, or for the given symbols.",
       "parameters": {
         "type": "object",
         "properties": {
           "hours": {
             "type": "integer",
-            "default": 28
+            "description": "How many past hours; default from the settings (28)"
           },
           "symbols": {
             "type": "array",
@@ -242,7 +224,7 @@
     },
     {
       "name": "invest_broker_sync",
-      "description": "Sync portfolio positions from one broker account or all configured brokers.",
+      "description": "Read positions and cash from Trading 212: one named account or every account that is switched on.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -343,8 +325,14 @@
       "description": "Internal settings-page configuration write (not callable by the assistant).",
       "parameters": {
         "type": "object",
-        "properties": {},
-        "additionalProperties": true
+        "properties": {
+          "config": {
+            "type": "object"
+          },
+          "confirm_live": {
+            "type": "boolean"
+          }
+        }
       }
     }
   ],
@@ -355,27 +343,27 @@
     {
       "id": "daily-analysis",
       "label": "Run daily investment analysis",
-      "prompt": "Run a full investment analysis with invest_analyze. Then show me the portfolio summary, top signals, risk assessment, and any earnings coming up. If there are alerts triggered (take profit +500 EUR, stop loss -100 EUR), highlight them."
+      "prompt": "Run a full investment analysis with invest_analyze. Then show me the portfolio summary, the proposals and the risk warnings. Run invest_alerts with action=check and highlight every alert that was reached."
     },
     {
       "id": "build-new-pie",
-      "label": "Build a new portfolio pie",
-      "prompt": "Start the interactive pie builder with invest_build_pie. Ask me for my risk profile (conservative/moderate/aggressive), max number of stocks, preferred sectors, and any symbols to include or exclude. Then scan the market, show me candidates with scores, let me review and adjust allocations, and confirm before saving."
+      "label": "Propose a portfolio pie",
+      "prompt": "Ask me for my risk profile (conservative, moderate or aggressive), the number of stocks, preferred sectors and symbols to include or exclude. Then run invest_build_pie, show me the proposal with the scores and let me adjust it. Nothing is ordered."
     },
     {
       "id": "check-alerts",
-      "label": "Check price alerts and boundaries",
-      "prompt": "Run invest_alerts with action=check to see if any take profit (+500 EUR) or stop loss (-100 EUR) boundaries were hit. Also run invest_analyze to get fresh prices. Report any triggered alerts."
+      "label": "Check alerts",
+      "prompt": "Run invest_broker_sync for all accounts, then invest_alerts with action=check. Report every alert that was reached, with the limit and the current profit or loss."
     },
     {
       "id": "sync-all-brokers",
       "label": "Sync all broker accounts",
-      "prompt": "Run invest_broker_sync for all configured brokers. Show me the consolidated portfolio view across all accounts with total value, allocation, and any discrepancies."
+      "prompt": "Run invest_broker_sync for all accounts, then invest_portfolio with detail. Show me the total value, the allocation and any account that failed."
     },
     {
       "id": "screen-opportunities",
-      "label": "Screen for new opportunities",
-      "prompt": "Run invest_signals with min_strength 0.3 to rank my held positions, then invest_market for the overall backdrop. Group the results by signal direction (buy/hold/sell), call out oversold RSI or bullish MACD where present, and show the strongest candidates with the rationale."
+      "label": "Show signals for my holdings",
+      "prompt": "Run invest_signals for my holdings and invest_market for the overall backdrop. Group the results by direction and explain each reason in plain words."
     }
   ],
   "settingsHtml": "settings.html",
@@ -384,9 +372,9 @@
       {
         "dir": "skills/invest-connector",
         "name": "invest-connector",
-        "description": "Portfolio management, signal generation, risk assessment, multi-broker trading, and pie allocation builder for Cindy."
+        "description": "Portfolio overview, signals, risk, alerts, news and Slovak tax estimate with the local Invest engine."
       }
     ]
   },
-  "releaseNotes": "Compared to 0.1.3: invest_tax corrected to Act 595/2003 - 2026 progressive income tax 19/25/30/35% stacked on other taxable income, strict more-than-one-calendar-year holding test, excess losses disregarded (no carry-forward), regulated-market admission caveat. Health contribution stays 16% per press example (confirm with insurer). WebUI Tax tab updated; informational only, not tax advice."
+  "releaseNotes": "Compared to 0.1.4: saving the settings no longer damages broker accounts and keys. Stored keys never reach the settings page. Testing one account no longer syncs all of them. New settings apply without a restart. Settings that did nothing were removed. Switching safe mode off needs a confirmation. The settings page speaks Slovak and English."
 }

@@ -1,27 +1,17 @@
 //! Shared state, persistence and small helpers for the local WebUI.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
+use anyhow::Context;
 use chrono::{DateTime, Utc};
-use invest_core::InvestEngine;
+use invest_core::{write_atomic, InvestEngine};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::Mutex;
 
 /// The key in `internal_keys.json` that protects the WebUI API.
 pub const API_KEY_NAMES: [&str; 2] = ["webui_api_key", "engine_api_key"];
-
-/// Placeholder shown instead of stored secrets; sending it back keeps the value.
-pub const SECRET_MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
-
-/// Paths in an `EngineConfig` JSON tree that hold credentials.
-pub const SECRET_PATHS: [&[&str]; 5] = [
-    &["broker", "trading212", "api_key"],
-    &["broker", "trading212", "api_secret"],
-    &["broker", "alpaca", "api_key"],
-    &["broker", "alpaca", "api_secret"],
-    &["storage", "redis_url"],
-];
 
 /// User-editable settings owned by the WebUI (not the engine config).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,9 +39,9 @@ impl Default for ScheduleSettings {
 pub struct UiState {
     #[serde(default)]
     pub schedule: ScheduleSettings,
-    /// Runtime only - not written to disk.
-    #[serde(skip)]
+    #[serde(default)]
     pub last_run_at: Option<DateTime<Utc>>,
+    /// Runtime only - not written to disk.
     #[serde(skip)]
     pub last_run_ok: Option<bool>,
     #[serde(skip)]
@@ -73,20 +63,32 @@ impl UiState {
         if let Ok(text) = std::fs::read_to_string(Self::path(dir)) {
             if let Ok(loaded) = serde_json::from_str::<UiState>(&text) {
                 state.schedule = loaded.schedule;
+                state.last_run_at = loaded.last_run_at;
             }
         }
+        state.next_run_at = state.plan_next(Utc::now(), state.schedule.run_on_start);
         state
+    }
+
+    /// When the next automatic run is due: one interval after the last run, or
+    /// right away when that time has passed or `now_first` asks for it.
+    pub fn plan_next(&self, now: DateTime<Utc>, now_first: bool) -> Option<DateTime<Utc>> {
+        if !self.schedule.enabled {
+            return None;
+        }
+        let interval = chrono::Duration::minutes(self.schedule.interval_minutes.max(1) as i64);
+        Some(match self.last_run_at {
+            _ if now_first => now,
+            Some(last) => (last + interval).max(now),
+            None => now + interval,
+        })
     }
 
     /// Persist the schedule; failures are logged, never fatal.
     pub fn persist(&self, dir: &Path) {
-        if let Err(e) = std::fs::create_dir_all(dir) {
-            tracing::warn!(error = %e, "webui state directory could not be created");
-            return;
-        }
         match serde_json::to_string_pretty(&self) {
             Ok(text) => {
-                if let Err(e) = std::fs::write(Self::path(dir), text) {
+                if let Err(e) = write_atomic(&Self::path(dir), &text, true) {
                     tracing::warn!(error = %e, "webui state could not be saved");
                 }
             }
@@ -98,11 +100,51 @@ impl UiState {
 /// Everything an API handler needs.
 #[derive(Clone)]
 pub struct AppState {
-    pub engine: Arc<InvestEngine>,
+    /// Replaced as a whole when the settings are saved, so no restart is needed.
+    engine: Arc<RwLock<Arc<InvestEngine>>>,
     pub config_path: PathBuf,
+    /// `--data-dir` from the command line; wins over the file.
+    pub data_dir: Option<PathBuf>,
     pub ui: Arc<Mutex<UiState>>,
-    /// `None` means the API is open (only allowed on a loopback bind).
-    pub api_key: Option<String>,
+    /// Accepted bearer tokens. `None` means the API is open (loopback only);
+    /// an empty list accepts nobody.
+    pub tokens: Option<Vec<String>>,
+    /// Serve only requests addressed to this computer (stops DNS rebinding).
+    pub loopback: bool,
+    /// Held while the settings file is read, changed and written.
+    pub saving: Arc<Mutex<()>>,
+}
+
+impl AppState {
+    pub fn new(
+        engine: Arc<InvestEngine>,
+        config_path: PathBuf,
+        data_dir: Option<PathBuf>,
+        tokens: Option<Vec<String>>,
+        loopback: bool,
+    ) -> Self {
+        let ui = UiState::load(&engine.config.general.data_dir);
+        Self {
+            engine: Arc::new(RwLock::new(engine)),
+            config_path,
+            data_dir,
+            ui: Arc::new(Mutex::new(ui)),
+            tokens,
+            loopback,
+            saving: Arc::new(Mutex::new(())),
+        }
+    }
+
+    pub fn engine(&self) -> Arc<InvestEngine> {
+        self.engine
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn replace_engine(&self, engine: InvestEngine) {
+        *self.engine.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(engine);
+    }
 }
 
 /// True when the bind address only accepts connections from this machine.
@@ -118,14 +160,44 @@ pub fn is_loopback_bind(bind: &str) -> bool {
             .unwrap_or(false)
 }
 
-/// Read the WebUI key from `internal_keys.json` (written by `invest init`).
-pub fn load_api_key() -> Option<String> {
-    let path = dirs::config_dir()?
-        .join("invest-connector")
-        .join("internal_keys.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    pick_api_key(&value)
+/// A random key with 244 bits of randomness.
+pub fn random_key() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+/// Read the WebUI key from `internal_keys.json` next to the configuration and
+/// create the missing keys. A file that cannot be read stays untouched.
+pub fn ensure_api_key(config_path: &Path) -> anyhow::Result<String> {
+    let path = config_path.with_file_name("internal_keys.json");
+    let mut keys = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str::<Value>(&text)
+            .ok()
+            .filter(Value::is_object)
+            .with_context(|| {
+                format!(
+                    "{} is damaged; fix or remove it and start again",
+                    path.display()
+                )
+            })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    if let Some(key) = pick_api_key(&keys) {
+        return Ok(key);
+    }
+    let key = random_key();
+    keys["engine_api_key"] = key.clone().into();
+    if keys["mcp_api_key"].as_str().unwrap_or("").trim().is_empty() {
+        keys["mcp_api_key"] = random_key().into();
+    }
+    keys["created_at"] = Utc::now().to_rfc3339().into();
+    write_atomic(&path, &serde_json::to_string_pretty(&keys)?, true)
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(key)
 }
 
 /// First non-blank key among [`API_KEY_NAMES`]. A blank string is not a key:
@@ -151,66 +223,6 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
-}
-
-/// Replace stored secrets in a serialized config with [`SECRET_MASK`].
-pub fn mask_secrets(value: &mut serde_json::Value) {
-    for path in SECRET_PATHS {
-        if let Some(slot) = value.pointer_mut(&format!("/{}", path.join("/"))) {
-            if slot.as_str().map(|s| !s.is_empty()).unwrap_or(false) {
-                *slot = serde_json::Value::String(SECRET_MASK.into());
-            }
-        }
-    }
-}
-
-/// Put the existing secrets back where the client sent the mask or nothing.
-pub fn unmask_secrets(incoming: &mut serde_json::Value, existing: &serde_json::Value) {
-    for path in SECRET_PATHS {
-        let pointer = format!("/{}", path.join("/"));
-        let current = existing
-            .pointer(&pointer)
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        let sent = incoming
-            .pointer(&pointer)
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        let keep = sent.is_null()
-            || sent
-                .as_str()
-                .map(|s| s.is_empty() || s == SECRET_MASK)
-                .unwrap_or(false);
-        if keep {
-            if let Some(slot) = incoming.pointer_mut(&pointer) {
-                *slot = current;
-            } else if !current.is_null() {
-                insert_pointer(incoming, &pointer, current);
-            }
-        }
-    }
-}
-
-/// Set a JSON pointer, creating intermediate objects.
-fn insert_pointer(value: &mut serde_json::Value, pointer: &str, new: serde_json::Value) {
-    let parts: Vec<&str> = pointer.trim_start_matches('/').split('/').collect();
-    let mut current = value;
-    for (i, part) in parts.iter().enumerate() {
-        if i + 1 == parts.len() {
-            if let Some(map) = current.as_object_mut() {
-                map.insert((*part).into(), new);
-            }
-            return;
-        }
-        if !current.is_object() {
-            *current = serde_json::json!({});
-        }
-        current = current
-            .as_object_mut()
-            .unwrap()
-            .entry(*part)
-            .or_insert(serde_json::json!({}));
-    }
 }
 
 #[cfg(test)]
@@ -251,52 +263,35 @@ mod tests {
     }
 
     #[test]
-    fn masking_hides_secrets_but_keeps_other_fields() {
-        let mut cfg = serde_json::json!({
-            "broker": {"trading212": {"api_key": "key-123", "api_secret": "sec-456", "demo": true}},
-            "storage": {"redis_url": "redis://user:pass@host"},
-            "general": {"log_level": "INFO"}
-        });
-        mask_secrets(&mut cfg);
-        assert_eq!(cfg["broker"]["trading212"]["api_key"], SECRET_MASK);
-        assert_eq!(cfg["broker"]["trading212"]["api_secret"], SECRET_MASK);
-        assert_eq!(cfg["storage"]["redis_url"], SECRET_MASK);
-        assert_eq!(cfg["broker"]["trading212"]["demo"], true);
-        assert_eq!(cfg["general"]["log_level"], "INFO");
-        assert!(!cfg.to_string().contains("key-123"));
-        assert!(!cfg.to_string().contains("sec-456"));
-        assert!(!cfg.to_string().contains("user:pass"));
+    fn keys_are_created_once_and_a_damaged_file_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("invest-keys-{}", random_key()));
+        let config = dir.join("config.yaml");
+        let key = ensure_api_key(&config).unwrap();
+        assert_eq!(key.len(), 64);
+        assert_eq!(ensure_api_key(&config).unwrap(), key);
+        std::fs::write(dir.join("internal_keys.json"), "{broken").unwrap();
+        assert!(ensure_api_key(&config).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn unmasking_restores_secrets_the_client_did_not_change() {
-        let existing = serde_json::json!({
-            "broker": {"trading212": {"api_key": "key-123", "api_secret": "sec-456"}},
-            "storage": {"redis_url": null}
-        });
-        let mut incoming = serde_json::json!({
-            "broker": {"trading212": {"api_key": SECRET_MASK, "api_secret": "", "demo": true}},
-            "storage": {"redis_url": null}
-        });
-        unmask_secrets(&mut incoming, &existing);
-        assert_eq!(incoming["broker"]["trading212"]["api_key"], "key-123");
-        assert_eq!(incoming["broker"]["trading212"]["api_secret"], "sec-456");
-        assert_eq!(incoming["broker"]["trading212"]["demo"], true);
-    }
-
-    #[test]
-    fn unmasking_keeps_a_new_secret_the_client_typed() {
-        let existing = serde_json::json!({"broker": {"trading212": {"api_key": "old"}}});
-        let mut incoming = serde_json::json!({"broker": {"trading212": {"api_key": "new-key"}}});
-        unmask_secrets(&mut incoming, &existing);
-        assert_eq!(incoming["broker"]["trading212"]["api_key"], "new-key");
-    }
-
-    #[test]
-    fn unmasking_creates_missing_paths_from_the_existing_config() {
-        let existing = serde_json::json!({"broker": {"alpaca": {"api_key": "a1"}}});
-        let mut incoming = serde_json::json!({});
-        unmask_secrets(&mut incoming, &existing);
-        assert_eq!(incoming["broker"]["alpaca"]["api_key"], "a1");
+    fn schedule_continues_after_a_restart() {
+        let now = Utc::now();
+        let mut ui = UiState::default();
+        assert_eq!(ui.plan_next(now, true), None, "switched off");
+        ui.schedule.enabled = true;
+        ui.schedule.interval_minutes = 60;
+        assert_eq!(
+            ui.plan_next(now, false),
+            Some(now + chrono::Duration::hours(1))
+        );
+        assert_eq!(ui.plan_next(now, true), Some(now));
+        ui.last_run_at = Some(now - chrono::Duration::minutes(20));
+        assert_eq!(
+            ui.plan_next(now, false),
+            Some(now + chrono::Duration::minutes(40))
+        );
+        ui.last_run_at = Some(now - chrono::Duration::days(2));
+        assert_eq!(ui.plan_next(now, false), Some(now), "overdue");
     }
 }

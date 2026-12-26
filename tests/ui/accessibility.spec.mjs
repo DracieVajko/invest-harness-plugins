@@ -199,7 +199,7 @@ test.describe('settings accessibility', () => {
       const tabShadow = await ui.tab('general').evaluate((el) => getComputedStyle(el).boxShadow);
       expect(tabShadow).not.toBe('none');
 
-      // Next Tab enters the active panel: dataDir -> logLevel -> timezone -> Test Connections.
+      // Next Tab enters the active panel: dataDir -> logLevel -> baseCurrency -> Test connection.
       await page.keyboard.press('Tab');
       await expect(ui.field('dataDir')).toBeFocused();
       const inputShadow = await ui.field('dataDir').evaluate(
@@ -208,7 +208,7 @@ test.describe('settings accessibility', () => {
       expect(inputShadow).not.toBe('none');
 
       await page.keyboard.press('Tab'); // logLevel
-      await page.keyboard.press('Tab'); // timezone
+      await page.keyboard.press('Tab'); // baseCurrency
       await page.keyboard.press('Tab'); // btn-test-connection
       await expect(page.locator('#btn-test-connection')).toBeFocused();
       const buttonShadow = await page.evaluate(
@@ -222,8 +222,6 @@ test.describe('settings accessibility', () => {
       await expect(ui.tab('brokers')).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.locator('#acc-0-name')).toBeFocused();
-      await page.keyboard.press('Tab'); // broker kind
-      await expect(page.locator('#acc-0-kind')).toBeFocused();
       await page.keyboard.press('Tab'); // enabled toggle
       await expect(page.locator('#acc-0-enabled')).toBeFocused();
       const toggleShadow = await page.evaluate(
@@ -240,11 +238,10 @@ test.describe('settings accessibility', () => {
       await expect(page.locator('.broker-card').first().locator('.broker-fields')).toBeVisible();
 
       // Only account: its Remove button is disabled and skipped by Tab.
-      // Next come API key / secret / Base URL, then the Demo checkbox.
+      // Next come API key / secret, then the Demo checkbox.
       await page.keyboard.press('Tab'); // API key
       await expect(page.locator('#acc-0-api_key')).toBeFocused();
       await page.keyboard.press('Tab'); // API secret
-      await page.keyboard.press('Tab'); // Base URL
       await page.keyboard.press('Tab'); // Demo checkbox
       await expect(page.locator('#acc-0-demo')).toBeFocused();
       const checkboxOutline = await page
@@ -272,7 +269,7 @@ test.describe('settings accessibility', () => {
 
       await ui.saveButton('alerts').focus();
       await page.keyboard.press('Enter');
-      await ui.expectToast('Saved to config.yaml.', 'ok');
+      await ui.expectToast('Settings saved.', 'ok');
     }
   );
 
