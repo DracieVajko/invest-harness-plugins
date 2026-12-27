@@ -47,7 +47,7 @@ pub fn router(_state: AppState) -> Router<AppState> {
     Router::new()
         .route("/meta", get(meta))
         .route("/health", get(health))
-        .route("/update", get(update_check))
+        .route("/update", get(update_check).post(update_install))
         .route("/overview", get(overview))
         .route("/portfolio", get(portfolio))
         .route("/market", get(market))
@@ -88,6 +88,14 @@ async fn health() -> ApiResult {
 /// Compare the local version with the latest GitHub release.
 async fn update_check() -> ApiResult {
     ok(update::check().await)
+}
+
+/// Install the latest release; it runs after the next start.
+async fn update_install() -> ApiResult {
+    ok(match update::install().await {
+        Ok(version) => json!({ "installed": version }),
+        Err(error) => json!({ "error": format!("{error:#}") }),
+    })
 }
 
 /* -------------------------------------------------------------- overview --- */

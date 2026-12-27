@@ -1112,6 +1112,13 @@
     // Only our own release page may be opened from here.
     const url = r.download || r.url || '';
     if (url.startsWith('https://github.com/DracieVajko/invest-harness-plugins/')) $('#updateLink').href = url;
+    $('#btn-update-install').hidden = !(r.update_available && r.can_install);
+  }
+  async function installUpdate() {
+    $('#updateText').textContent = t('help.update.busy');
+    const r = await api('/update', { method: 'POST' });
+    $('#updateText').textContent = r.error ? t('help.update.failed', { error: r.error }) : t('help.update.done', { version: r.installed });
+    $('#btn-update-install').hidden = !r.error;
   }
 
   /* ----------------------------------------------------------------- tax --- */
@@ -1172,6 +1179,7 @@
   click('btn-export-training', exportTraining);
   click('btn-merge-training', mergeTraining);
   click('btn-update', checkUpdate);
+  click('btn-update-install', installUpdate);
   click('btn-news', async () => { news = await api('/news'); renderNews(); });
   for (const id of ['btn-analyze', 'btn-run-now']) $('#' + id).addEventListener('click', (e) => runAnalysis(e.currentTarget));
   $('#btn-sync').addEventListener('click', (e) => syncBroker(e.currentTarget));

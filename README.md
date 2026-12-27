@@ -42,7 +42,7 @@ The programs are not signed, so the system warns you the first time:
 
 Each file has a `.sha256` next to it to check the download (`Get-FileHash file` on Windows, `shasum -a 256 file` elsewhere).
 
-**Updates:** *Help* → *Check for updates*, or `invest update`. Both ask GitHub for the newest version and give you the link. Nothing is downloaded or replaced by itself.
+**Updates:** *Help* → *Check for updates*, or `invest update`. Both ask GitHub for the newest version. On the page, *Install the update* downloads it, checks its SHA-256 and replaces the programs; then start Invest again. Settings and accounts stay. Nothing happens by itself.
 
 ### Build it yourself
 

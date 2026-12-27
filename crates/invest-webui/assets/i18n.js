@@ -295,8 +295,12 @@ window.UI = (() => {
 
     'help.title': ['Help and updates', 'Pomoc a aktualizácie'],
     'help.update': ['Updates', 'Aktualizácie'],
-    'help.update.lead': ['Asks GitHub for the latest version. Nothing is installed.', 'Zistí na GitHube najnovšiu verziu. Nič sa neinštaluje.'],
+    'help.update.lead': ['Asks GitHub for the latest version. It is installed only when you confirm it.', 'Zistí na GitHube najnovšiu verziu. Nainštaluje sa, až keď to potvrdíte.'],
     'help.update.go': ['Check for updates', 'Skontrolovať aktualizácie'],
+    'help.update.install': ['Install the update', 'Nainštalovať aktualizáciu'],
+    'help.update.busy': ['Downloading and checking the update…', 'Aktualizácia sa sťahuje a overuje…'],
+    'help.update.done': ['Version {version} is installed. Close Invest and start it again.', 'Verzia {version} je nainštalovaná. Zavrite Invest a spustite ho znova.'],
+    'help.update.failed': ['The update was not installed: {error}', 'Aktualizácia sa nenainštalovala: {error}'],
     'help.update.open': ['Open downloads', 'Otvoriť stránku na stiahnutie'],
     'help.update.new': ['Update available: {latest} (you have {current}).', 'Je dostupná verzia {latest} (máte {current}).'],
     'help.update.ok': ['You have the latest version ({current}).', 'Máte najnovšiu verziu ({current}).'],

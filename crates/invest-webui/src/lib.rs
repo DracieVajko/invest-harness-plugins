@@ -63,6 +63,7 @@ async fn listen(bind: Option<&str>) -> anyhow::Result<tokio::net::TcpListener> {
 
 /// Start the WebUI server and run until the process is stopped.
 pub async fn serve(engine: Arc<InvestEngine>, options: ServeOptions) -> anyhow::Result<()> {
+    update::clean_up();
     let loopback = options.bind.as_deref().is_none_or(state::is_loopback_bind);
     if options.no_auth && !loopback {
         anyhow::bail!(
