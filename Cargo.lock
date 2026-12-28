@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "invest-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "invest-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1039,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "invest-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "invest-webui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",

@@ -4,7 +4,7 @@
   "name": "Invest Connector",
   "description": "Reads your Trading 212 portfolio and shows its value, risk, simple buy and sell signals, alerts, news and a Slovak tax estimate. The engine runs on this computer and never places orders.",
   "whenToUse": "Use when the user wants to analyse their portfolio, see simple trading signals or risk, propose a pie, check alerts, read recent news, sync Trading 212, estimate Slovak tax or read earlier reports.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icon": "assets/icon.png",
   "minCindyVersion": "0.1.143",
   "entry": "main.js",
@@ -376,5 +376,5 @@
       }
     ]
   },
-  "releaseNotes": "Compared to 0.1.4: saving the settings no longer damages broker accounts and keys. Stored keys never reach the settings page. Testing one account no longer syncs all of them. New settings apply without a restart. Settings that did nothing were removed. Switching safe mode off needs a confirmation. The settings page speaks Slovak and English."
+  "releaseNotes": "Version aligned with the Invest program, whose page can now install its own updates. No plugin behavior changes."
 }

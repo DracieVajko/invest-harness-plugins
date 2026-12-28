@@ -1,6 +1,6 @@
 {
   "name": "invest-connector-cindy-plugin",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Cindy plugin for the Invest portfolio engine",
   "main": "main.js",
