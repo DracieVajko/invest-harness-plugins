@@ -264,6 +264,15 @@ pub async fn check() -> Value {
     check_from(env!("CARGO_PKG_VERSION")).await
 }
 
+/// Tests on GitHub's shared machines: the release description fetched by the
+/// workflow, for the times when anonymous questions are over the limit.
+#[cfg(test)]
+fn prepared_release() -> Option<Value> {
+    let path = std::env::var_os("UPDATE_TEST_RELEASE")?;
+    println!("GitHub's limit is used up; the prepared release description is used");
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
 async fn check_from(current: &str) -> Value {
     let failed = |error: String| json!({ "checked": false, "current": current, "error": error, "url": releases_page() });
     let answer = async {
@@ -286,7 +295,15 @@ async fn check_from(current: &str) -> Value {
             Ok(body) => read_release(&body, current, &asset_name()),
             Err(e) => failed(e.to_string()),
         },
-        Ok(response) => failed(format!("GitHub answered HTTP {}", response.status())),
+        Ok(response) => {
+            #[cfg(test)]
+            if matches!(response.status().as_u16(), 403 | 429) {
+                if let Some(body) = prepared_release() {
+                    return read_release(&body, current, &asset_name());
+                }
+            }
+            failed(format!("GitHub answered HTTP {}", response.status()))
+        }
         Err(e) => failed(e.to_string()),
     }
 }
