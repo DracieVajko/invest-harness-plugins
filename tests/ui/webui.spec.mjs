@@ -97,7 +97,7 @@ function startHost() {
       res.end(Buffer.isBuffer(body) || typeof body === 'string' ? body : JSON.stringify(body));
     };
     if (req.method === 'GET' && (url.pathname === '/' )) return send(200, fs.readFileSync(path.join(ASSETS, 'index.html')), 'text/html');
-    const asset = { '/styles.css': 'text/css', '/app.js': 'text/javascript', '/i18n.js': 'text/javascript', '/settings.js': 'text/javascript', '/icon.svg': 'image/svg+xml' }[url.pathname];
+    const asset = { '/styles.css': 'text/css', '/app.js': 'text/javascript', '/i18n.js': 'text/javascript', '/i18n-extra.js': 'text/javascript', '/settings.js': 'text/javascript', '/icon.svg': 'image/svg+xml' }[url.pathname];
     if (req.method === 'GET' && asset) return send(200, fs.readFileSync(path.join(ASSETS, url.pathname.slice(1))), asset);
 
     let body = '';
