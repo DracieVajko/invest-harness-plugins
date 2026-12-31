@@ -135,6 +135,10 @@ pub fn router(state: state::AppState) -> Router {
         .route("/", get(index))
         .route("/app.js", get(|| script(include_str!("../assets/app.js"))))
         .route(
+            "/i18n-extra.js",
+            get(|| script(include_str!("../assets/i18n-extra.js"))),
+        )
+        .route(
             "/i18n.js",
             get(|| script(include_str!("../assets/i18n.js"))),
         )
@@ -309,6 +313,82 @@ async fn scheduler(state: state::AppState) {
                 None => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod language_tests {
+    /// English texts of i18n.js (before the language list) and settings.js:
+    /// the first string of every [en, sk] pair or [value, en, sk] triple.
+    fn english_texts() -> std::collections::BTreeSet<String> {
+        let i18n = include_str!("../assets/i18n.js");
+        let sources = [
+            i18n.split("const LANGS").next().unwrap(),
+            include_str!("../assets/settings.js"),
+        ];
+        let mut out = std::collections::BTreeSet::new();
+        for src in sources {
+            for (start, _) in src.match_indices('[') {
+                let strings = quoted_list(&src[start + 1..]);
+                let (en, sk) = match strings.as_slice() {
+                    [en, sk] => (en, sk),
+                    [_, en, sk] => (en, sk),
+                    _ => continue,
+                };
+                if en != sk || en.chars().filter(|c| c.is_alphabetic()).count() >= 3 {
+                    out.insert(en.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// `'a', 'b']` -> [a, b]; empty when the list holds anything but strings.
+    fn quoted_list(text: &str) -> Vec<String> {
+        let mut items = Vec::new();
+        let mut chars = text.chars();
+        loop {
+            match chars.find(|c| !c.is_whitespace()) {
+                Some('\'') => {}
+                _ => return Vec::new(),
+            }
+            let mut item = String::new();
+            loop {
+                match chars.next() {
+                    Some('\\') => item.extend(chars.next()),
+                    Some('\'') => break,
+                    Some(c) => item.push(c),
+                    None => return Vec::new(),
+                }
+            }
+            items.push(item);
+            match chars.find(|c| !c.is_whitespace()) {
+                Some(',') => {}
+                Some(']') => return items,
+                _ => return Vec::new(),
+            }
+        }
+    }
+
+    #[test]
+    fn every_text_is_translated_in_every_language() {
+        let js = include_str!("../assets/i18n-extra.js");
+        let json = &js[js.find("= ").unwrap() + 2..js.rfind(';').unwrap()];
+        let extra: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> =
+            serde_json::from_str(json).unwrap();
+        let texts = english_texts();
+        assert!(texts.len() > 300, "found only {} texts", texts.len());
+        let mut problems = Vec::new();
+        for code in ["cs", "de", "pl", "hu", "uk", "es", "fr", "it"] {
+            let table = extra.get(code).expect(code);
+            for en in &texts {
+                match table.get(en) {
+                    Some(t) if !t.trim().is_empty() => {}
+                    _ => problems.push(format!("{code}: {en}")),
+                }
+            }
+        }
+        assert!(problems.is_empty(), "missing translations: {problems:#?}");
     }
 }
 

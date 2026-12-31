@@ -331,7 +331,9 @@ window.UI = (() => {
     'msg.nobroker': ['Connect a broker account first.', 'Najprv pripojte účet u brokera.'],
   };
 
-  const LANGS = ['en', 'sk'];
+  const LANGS = ['en', 'sk', 'cs', 'de', 'pl', 'hu', 'uk', 'es', 'fr', 'it'];
+  const LOCALES = { en: 'en-US', sk: 'sk-SK', cs: 'cs-CZ', de: 'de-DE', pl: 'pl-PL', hu: 'hu-HU', uk: 'uk-UA', es: 'es-ES', fr: 'fr-FR', it: 'it-IT' };
+  const EXTRA = window.UI_EXTRA || {};
   const ACCENTS = ['green', 'blue', 'violet', 'orange'];
   const read = (key) => { try { return localStorage.getItem('invest.' + key); } catch (_) { return null; } };
   const store = (key, value) => { try { localStorage.setItem('invest.' + key, value); } catch (_) { /* private mode */ } };
@@ -346,11 +348,20 @@ window.UI = (() => {
 
   const lang = () => {
     if (prefs.lang !== 'system') return prefs.lang;
-    return (navigator.languages || [navigator.language]).some((l) => /^(sk|cs)\b/i.test(l || '')) ? 'sk' : 'en';
+    for (const tag of navigator.languages || [navigator.language]) {
+      const code = String(tag || '').slice(0, 2).toLowerCase();
+      if (LANGS.includes(code)) return code;
+    }
+    return 'en';
   };
-  const locale = () => (lang() === 'sk' ? 'sk-SK' : 'en-US');
-  /** Pick from an [English, Slovak] pair. */
-  const pick = (pair) => (Array.isArray(pair) ? pair[lang() === 'sk' ? 1 : 0] : pair || '');
+  const locale = () => LOCALES[lang()];
+  /** Pick from an [English, Slovak] pair; other languages are keyed by the English text. */
+  const pick = (pair) => {
+    if (!Array.isArray(pair)) return pair || '';
+    const code = lang();
+    if (code === 'sk') return pair[1];
+    return (EXTRA[code] && EXTRA[code][pair[0]]) || pair[0];
+  };
   const has = (key) => Object.prototype.hasOwnProperty.call(TEXT, key);
   const t = (key, values = {}) =>
     (has(key) ? pick(TEXT[key]) : key).replace(/\{(\w+)\}/g, (all, name) => (name in values ? String(values[name]) : all));
@@ -380,5 +391,5 @@ window.UI = (() => {
   }
   dark.addEventListener('change', apply);
   apply();
-  return { t, has, pick, lang, locale, prefs, set, translate, store, read, ACCENTS, TEXT };
+  return { t, has, pick, lang, locale, prefs, set, translate, store, read, ACCENTS, TEXT, LANGS };
 })();
